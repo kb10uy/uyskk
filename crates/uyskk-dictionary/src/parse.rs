@@ -1,0 +1,110 @@
+use uyskk_core::Candidate;
+
+#[derive(Default)]
+pub struct Entry {
+    pub candidates: Vec<Candidate>,
+    pub blocks: Vec<(String, Vec<Candidate>)>,
+}
+
+type ParseResult<T> = Result<T, &'static str>;
+
+pub fn entry(line: &str) -> ParseResult<(&str, Entry)> {
+    let (key, values) = line.split_once([' ', '\t']).ok_or("missing separator")?;
+    if key.is_empty() {
+        return Err("empty key");
+    }
+    let values = values
+        .trim_start()
+        .strip_prefix('/')
+        .and_then(|s| s.strip_suffix('/'))
+        .ok_or("expected slash-delimited candidates")?;
+    let mut entry = Entry::default();
+    let mut fields = values.split('/');
+    while let Some(field) = fields.next() {
+        if let Some(kana) = field.strip_prefix('[').filter(|s| !s.is_empty() && !s.ends_with(']')) {
+            let mut block = Vec::new();
+            loop {
+                let field = fields.next().ok_or("unterminated okurigana block")?;
+                if field == "]" {
+                    break;
+                }
+                push_candidate(field, &mut block)?;
+            }
+            entry.blocks.push((kana.to_owned(), block));
+        } else {
+            push_candidate(field, &mut entry.candidates)?;
+        }
+    }
+    Ok((key, entry))
+}
+
+fn push_candidate(field: &str, candidates: &mut Vec<Candidate>) -> ParseResult<()> {
+    let (text, annotation) = field.split_once(';').unwrap_or((field, ""));
+    if text.is_empty() {
+        return Err("empty candidate");
+    }
+    if let Some(text) = literal(text)? {
+        let annotation = literal(annotation)?.filter(|s| !s.is_empty());
+        candidates.push(Candidate { text, annotation });
+    }
+    Ok(())
+}
+
+fn literal(value: &str) -> ParseResult<Option<String>> {
+    // Parenthesized words such as (株) are ordinary candidates.
+    if !value
+        .strip_prefix('(')
+        .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
+        return Ok(Some(value.to_owned()));
+    }
+    let Some(args) = value.strip_prefix("(concat").and_then(|s| s.strip_suffix(')')) else {
+        return Ok(None);
+    };
+    let mut args = args.trim();
+    let mut result = String::new();
+    while !args.is_empty() {
+        let Some(string) = args.strip_prefix('"') else {
+            return Ok(None);
+        };
+        let mut chars = string.chars();
+        loop {
+            match chars.next().ok_or("unterminated concat string")? {
+                '"' => break,
+                '\\' => match chars.next().ok_or("missing escape")? {
+                    c @ ('\\' | '"') => result.push(c),
+                    c @ '0'..='7' => {
+                        let mut code = c.to_digit(8).unwrap();
+                        for _ in 0..2 {
+                            let Some(digit) = chars.as_str().chars().next().and_then(|c| c.to_digit(8)) else {
+                                break;
+                            };
+                            chars.next();
+                            code = code * 8 + digit;
+                        }
+                        result.push(char::from_u32(code).unwrap());
+                    }
+                    _ => return Err("unsupported concat escape"),
+                },
+                c => result.push(c),
+            }
+        }
+        args = chars.as_str().trim_start();
+    }
+    Ok(Some(result).filter(|s| !s.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_literal_strings_only() {
+        let (_, entry) =
+            entry(r#"io /(concat "I\057" "O");(concat "a\073b\\\"")/(skk-today)/(concat (foo))/(株)/"#).unwrap();
+        assert_eq!(entry.candidates.len(), 2);
+        assert_eq!(entry.candidates[0].text, "I/O");
+        assert_eq!(entry.candidates[0].annotation.as_deref(), Some("a;b\\\""));
+        assert_eq!(entry.candidates[1].text, "(株)");
+    }
+}
