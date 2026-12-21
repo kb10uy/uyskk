@@ -47,7 +47,8 @@ Tests and tools write key sequences as tokens separated by spaces.
 | `DEL` | Backspace |
 | `ESC` | Escape |
 | `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` | The key of that name |
-| `C-`, `A-`, `S-` prefixes | Ctrl, Alt, Shift |
+| `C-`, `A-` prefixes | Ctrl, Alt |
+| `S-` prefix | Shift (named keys only) |
 
 `DEL` means Backspace, as it does in Emacs and libskk.
 

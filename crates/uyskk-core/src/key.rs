@@ -112,7 +112,7 @@ impl FromStr for KeyEvent {
             _ => {
                 let mut chars = name.chars();
                 match (chars.next(), chars.next()) {
-                    (Some(ch), None) => Key::Char(ch),
+                    (Some(ch), None) if !modifiers.shift => Key::Char(ch),
                     _ => return Err(ParseKeyError(token.to_owned())),
                 }
             }
@@ -163,6 +163,8 @@ mod tests {
         assert!("ab".parse::<KeyEvent>().is_err());
         assert!("X-a".parse::<KeyEvent>().is_err());
         assert!("C-".parse::<KeyEvent>().is_err());
+        assert!("S-a".parse::<KeyEvent>().is_err());
+        assert!("C-S-a".parse::<KeyEvent>().is_err());
     }
 
     #[test]
