@@ -215,6 +215,8 @@ Tests feed key sequences to the engine without a frontend.
 - Step tables check the preedit and the committed text after every key.
 - A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
 
+`uyskk-repl` in `tools/` reads key sequences from standard input, one line at a time, and prints the input mode, the committed text, the preedit, the candidates, and the keys passed through. State carries over between lines. It uses a small built-in dictionary until dictionary files can be loaded.
+
 ## Outside the first scope
 
 The first implementation covers the five input modes, conversion with and without okurigana, candidate movement, commit, cancel, and reset. The following are left for later and are not stubbed.
