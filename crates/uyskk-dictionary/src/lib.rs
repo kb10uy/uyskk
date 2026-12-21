@@ -63,10 +63,54 @@ impl Dictionary for SkkDictionary {
     }
 }
 
+/// Dictionaries in configuration order, with the highest priority last.
+#[derive(Default)]
+pub struct DictionaryStack {
+    dictionaries: Vec<Box<dyn Dictionary>>,
+}
+
+impl DictionaryStack {
+    pub fn push(&mut self, dictionary: impl Dictionary + 'static) {
+        self.dictionaries.push(Box::new(dictionary));
+    }
+}
+
+impl Dictionary for DictionaryStack {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+        let mut candidates = Vec::new();
+        let mut seen = HashSet::new();
+        for dictionary in self.dictionaries.iter().rev() {
+            for candidate in dictionary.lookup(key)? {
+                if seen.insert(candidate.text.clone()) {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        Ok(candidates)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uyskk_core::Okuri;
+
+    #[test]
+    fn later_dictionaries_take_priority_including_annotations() {
+        let mut stack = DictionaryStack::default();
+        for text in ["かんじ /漢字;old/幹事/感じ/", "かんじ /監事/漢字;new/", "かんじ /感じ/"] {
+            stack.push(SkkDictionary::parse(text, |_, e| panic!("{e}")));
+        }
+        let candidates = stack
+            .lookup(&LookupKey {
+                stem: "かんじ",
+                okuri: None,
+            })
+            .unwrap();
+        let texts: Vec<_> = candidates.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["感じ", "監事", "漢字", "幹事"]);
+        assert_eq!(candidates[2].annotation.as_deref(), Some("new"));
+    }
 
     #[test]
     fn merges_normalized_keys_and_skips_broken_lines() {
