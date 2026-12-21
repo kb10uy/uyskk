@@ -415,6 +415,7 @@ fn builds_lookup_keys() {
         (H, "O k u R u", "おく", Some(('r', "る"))),
         (K, "O k u R u", "おく", Some(('r', "る"))),
         (H, "K a n g a E", "かんが", Some(('e', "え"))),
+        (H, "K a n g a t s E", "かんが", Some(('t', "つぇ"))),
         (H, "T u k a T t e", "つか", Some(('t', "って"))),
         (H, "F u N d a", "ふ", Some(('n', "んだ"))),
         (H, "K a n J i", "かん", Some(('j', "じ"))),
