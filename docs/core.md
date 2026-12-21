@@ -1,0 +1,231 @@
+# uySKK core engine design
+
+This document describes `uyskk-core`, the portable conversion engine. [design.md](design.md) covers the project as a whole.
+
+The engine has no dependencies outside the standard library, does no I/O, and knows nothing about the OS. One engine instance serves one input context. Configuration and dictionaries are shared between instances.
+
+## Public interface
+
+```rust
+impl Engine {
+    pub fn new(config: Arc<Config>, dictionary: Arc<dyn Dictionary>) -> Self;
+    pub fn would_consume(&self, key: &KeyEvent) -> bool;
+    pub fn process_key(&mut self, key: &KeyEvent) -> ProcessResult;
+    pub fn snapshot(&self) -> Snapshot<'_>;
+    pub fn set_mode(&mut self, mode: InputMode);
+    pub fn reset(&mut self);
+}
+```
+
+Results of one operation and the current state are separate.
+
+- `ProcessResult` is what one key press caused: whether the key was consumed, the committed text, and a dictionary error if a lookup failed. A frontend inserts the committed text exactly once.
+- `Snapshot` is the current state: the input mode, the preedit, and the candidate list while one is being selected. A frontend may take a snapshot at any time to redraw.
+
+Committed text and a non-empty preedit can appear after the same key. Typing the next word while a candidate is selected commits the candidate and starts new input.
+
+`reset` discards everything uncommitted and produces no output. A frontend calls it when the OS ends the composition from outside. This is different from the SKK cancel command, which steps back one state.
+
+## Key events
+
+A `KeyEvent` is a `Key` and a set of modifiers (`shift`, `ctrl`, `alt`). The frontend translates OS key codes into this form.
+
+- A character key is `Key::Char` holding the character after Shift, Caps Lock, and the keyboard layout have been applied. It never carries the `shift` modifier. `Shift + a` is `Char('A')`.
+- `Ctrl + j` is `Char('j')` with `ctrl`, not a control character.
+- Space is the named key `Key::Space`, so `Shift + Space` can be bound.
+- Named keys keep the `shift` modifier.
+- Characters are not limited to ASCII.
+
+Tests and tools write key sequences as tokens separated by spaces.
+
+| Token | Key |
+| --- | --- |
+| Any single character | `Key::Char` |
+| `SPC` | Space |
+| `RET` | Enter |
+| `TAB` | Tab |
+| `DEL` | Backspace |
+| `ESC` | Escape |
+| `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` | The key of that name |
+| `C-`, `A-`, `S-` prefixes | Ctrl, Alt, Shift |
+
+`DEL` means Backspace, as it does in Emacs and libskk.
+
+## From key to state transition
+
+```text
+KeyEvent -> dispatch -> Command -> state transition -> ProcessResult
+```
+
+Dispatch decides what a key means in the current state. It reads the input mode, the conversion state, the pending romaji, the keymap, and the romaji table. It never looks up a dictionary and never changes state. `would_consume` and `process_key` share it, so they cannot disagree.
+
+`would_consume` answers "would `process_key` do anything", not "is this an SKK key". A Windows frontend asks this question before it handles a key, and a key it declines may never be delivered. The engine therefore cannot commit text and let the same key through.
+
+A command is either a keymap function or a text input. The state machine receives commands, never keys. Operations that carry data, such as pasting text, will become new commands.
+
+### Consumption rules
+
+"Composing" below means that there is pending romaji or the conversion state is not normal.
+
+| Input mode | Consumed |
+| --- | --- |
+| Direct | Only keys bound to `Commit`, which switches to hiragana |
+| Full-width ASCII | Printable ASCII characters, Space, and keys bound to `Commit` |
+| Kana modes, composing | Every key. Keys without a meaning are ignored |
+| Kana modes, not composing | Character keys without Ctrl or Alt, and keys bound to a mode change or `Commit` |
+
+Direct mode leaves everything else to the application, including shortcuts, so that uySKK can stay selected as the keyboard.
+
+### Resolution order in kana modes
+
+1. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
+2. If the key is bound to a function that applies in the current state, it is that function.
+3. If the key is a character, it is text input.
+4. Space is text input while composing.
+5. Otherwise the key is ignored while composing and passed through if not.
+
+Functions apply as follows.
+
+| Function | Default keys | Applies |
+| --- | --- | --- |
+| `ToggleKana` | `q` | Always |
+| `ToggleHalfwidthKatakana` | `C-q` | Always |
+| `DirectMode` | `l` | Always |
+| `FullwidthAsciiMode` | `L` | Always |
+| `Commit` | `C-j` | Always |
+| `Enter` | `RET`, `C-m` | While composing |
+| `Cancel` | `C-g`, `ESC` | While composing |
+| `Backspace` | `DEL`, `C-h` | While composing |
+| `NextCandidate` | `SPC` | In ▽ and ▼ |
+| `PreviousCandidate` | `x` | In ▼ |
+
+### Conversion points
+
+A text input carries a flag saying whether it marks a conversion point. The keymap holds a table from key character to romaji character for the keys that mark one. By default these are the uppercase letters except `L`, `Q`, and `X`, each mapped to its lowercase letter. The state machine never tests for uppercase itself.
+
+## Input modes and conversion states
+
+The input mode and the conversion state are independent.
+
+- Input modes: hiragana, katakana, half-width katakana, full-width ASCII, direct.
+- Conversion states: normal, composing a reading (▽), selecting a candidate (▼).
+
+The reading is always stored in hiragana and rendered in the kana of the current input mode. Dictionary keys are therefore always hiragana.
+
+### Normal
+
+Text input goes through the romaji converter and the result is committed. A conversion point starts ▽. Kana completed by that key becomes the start of the reading.
+
+### Composing (▽)
+
+- Text input extends the reading. Characters with no romaji rule are appended as they are.
+- A conversion point after a non-empty reading starts the okurigana.
+- `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates it stays ▽.
+- `Commit` and `Enter` commit the reading as kana.
+- `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
+- `DirectMode` and `FullwidthAsciiMode` commit the reading and switch.
+- `Cancel` discards the reading.
+- `Backspace` removes the last romaji character, then the last okurigana character, then the last reading character. With nothing left it returns to normal.
+
+### Okurigana
+
+The okurigana starts at a conversion point.
+
+- If the key completes a kana, that kana is the okurigana and conversion starts at once. `K a I` looks up `か` with okurigana `い`.
+- If romaji remains pending, kana produced by the key joins the reading and the okurigana starts empty. `K a n J` shows `▽かん*j`.
+- Kana typed after that joins the okurigana. Conversion starts when the okurigana is not empty and no romaji is pending. `T u k a T t e` looks up `つか` with okurigana `って`, and `F u N d a` looks up `ふ` with okurigana `んだ`.
+
+The okurigana consonant is the first romaji character of the first okurigana kana.
+
+If the lookup finds nothing, the okurigana joins the reading and the state stays ▽.
+
+Lookup happens with the okurigana typed at that moment. Kana typed later is ordinary input and never changes the candidates.
+
+### Selecting (▼)
+
+- `NextCandidate` moves forward and stops at the last candidate.
+- `PreviousCandidate` moves back. At the first candidate it returns to ▽.
+- `Cancel` returns to ▽. The okurigana joins the reading.
+- `Commit` and `Enter` commit the candidate with its okurigana.
+- `Backspace` commits the candidate without its last character.
+- A mode change commits the candidate and switches.
+- Text input commits the candidate and is then handled as in the normal state.
+
+## Romaji conversion
+
+Conversion is table-driven. A rule has an input, an output in hiragana, and a next state that stays pending after the rule fires. `tt` outputs `っ` and leaves `t` pending.
+
+For each character, with the pending romaji followed by the character as the candidate:
+
+1. If the candidate is a proper prefix of a rule input, it becomes the pending romaji.
+2. Otherwise, if it is a rule input, the rule fires.
+3. Otherwise, the pending romaji is flushed and the character is tried again alone. A character that starts no rule is output unchanged.
+
+Flushing outputs the rule for the pending romaji if there is one and drops it otherwise. `n` becomes `ん` and `k` disappears.
+
+Katakana and half-width katakana are derived from the hiragana output. `vu` outputs `ゔ`. Dictionaries that spell it `う゛` are normalized by the dictionary layer.
+
+## Dictionary boundary
+
+```rust
+pub trait Dictionary {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError>;
+}
+
+pub struct LookupKey<'a> {
+    pub stem: &'a str,
+    pub okuri: Option<Okuri<'a>>,
+}
+
+pub struct Okuri<'a> {
+    pub consonant: char,
+    pub kana: &'a str,
+}
+```
+
+- `uyskk-core` owns the trait. Dictionary crates implement it.
+- The call is synchronous and returns owned candidates, so an implementation may sit behind another process.
+- An empty list means the word is unknown. An error means the lookup failed. Dictionary registration will start only for the former.
+- The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
+- `MemoryDictionary` is a small implementation for tests and tools. Its keys are SKK style: the stem followed by the okurigana consonant.
+
+## Configuration data
+
+`Config` holds the romaji table and the keymap. Both are data with built-in defaults. Loading them from files is outside the core.
+
+Behavior switches will be fields of `Config` read at the transition they affect. CorvusSKK's behavior settings are the list of candidates for such switches.
+
+## Text positions
+
+Positions inside text, once the engine exposes any, are UTF-8 byte offsets on character boundaries. Frontends convert them to UTF-16.
+
+## Behavior baseline
+
+Default behavior follows DDSKK's defaults, with these exceptions.
+
+- `Enter` while composing commits and does not insert a newline, as CorvusSKK does. See "From key to state transition" for why.
+- `Q`, `X`, and other DDSKK commands outside the first scope are ordinary characters for now.
+
+## Testing
+
+Tests feed key sequences to the engine without a frontend.
+
+- Table rows give the starting input mode, the key sequence, the expected preedit, the expected committed text, and the final input mode.
+- The preedit is rendered as one string: `▽` and `▼` mark the state, `*` marks the start of okurigana in ▽, and pending romaji follows.
+- Step tables check the preedit and the committed text after every key.
+- A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
+
+## Outside the first scope
+
+The first implementation covers the five input modes, conversion with and without okurigana, candidate movement, commit, cancel, and reset. The following are left for later and are not stubbed.
+
+| Feature | How it will fit |
+| --- | --- |
+| Dictionary registration | The conversion state and pending romaji become one frame of a stack |
+| Completion and narrowing | Sub-states of ▽, with a completion list in the snapshot |
+| Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
+| Paste and reconversion | Commands that carry text |
+| Abbrev mode, prefixes and suffixes, numeric conversion | New functions and lookup key forms |
+| Sticky conversion point | An entry in the conversion point table |
+| Deferred romaji rules for kana keyboards | A flag on a romaji rule |
+| Learning | A candidate keeps the source text to write back |
