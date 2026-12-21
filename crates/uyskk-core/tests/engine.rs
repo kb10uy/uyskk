@@ -23,6 +23,7 @@ fn dictionary() -> MemoryDictionary {
     dictionary.insert("ふn", &["踏"]);
     dictionary.insert("かんj", &["感"]);
     dictionary.insert("かk", &["書"]);
+    dictionary.insert("まt", &["待"]);
     dictionary
 }
 
@@ -243,6 +244,12 @@ fn converts_with_okurigana() {
         (H, "K a n J", "▽かん*j", "", H),
         (H, "K a n J i", "▼感じ", "", H),
         (H, "K a n Z i", "▼感じ", "", H),
+        (H, "M a T i", "▼待ち", "", H),
+        (H, "M a C h i", "▼待ち", "", H),
+        (H, "M A T I", "▼待ち", "", H),
+        (H, "M A C H I", "▼待ち", "", H),
+        (H, "M a T i C-j", "", "待ち", H),
+        (K, "M a C h i C-j", "", "待チ", K),
         (H, "H o g e R u", "▽ほげる", "", H),
         (H, "K a K .", "▼書。", "", H),
         (H, "K a K 1", "▼書1", "", H),
@@ -423,7 +430,9 @@ fn builds_lookup_keys() {
         (H, "F u N d a", "ふ", Some(('n', "んだ"))),
         (H, "K a n J i", "かん", Some(('j', "じ"))),
         (H, "K a n Z i", "かん", Some(('j', "じ"))),
+        (H, "M a T i", "ま", Some(('t', "ち"))),
         (H, "M a C h i", "ま", Some(('t', "ち"))),
+        (H, "M A C H I", "ま", Some(('t', "ち"))),
         (H, "K a F u", "か", Some(('h', "ふ"))),
         (H, "K a S h i", "か", Some(('s', "し"))),
         (H, "K a V u", "か", Some(('v', "ゔ"))),
