@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+authors = ["Yū KOBAYASHI <kb10uy@kb10uy.org>"]
+repository = "https://github.com/kb10uy/uyskk"
+
+[workspace.dependencies]
+
+
+[profile.release]
+lto = true
+strip = true
