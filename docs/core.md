@@ -120,7 +120,7 @@ Text input goes through the romaji converter and the result is committed. A conv
 
 - Text input extends the reading. Characters with no romaji rule are appended as they are.
 - A conversion point after a non-empty reading starts the okurigana.
-- `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates it stays ▽.
+- `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates it stays ▽. It does nothing while the reading is empty or an okurigana is unfinished.
 - `Commit` and `Enter` commit the reading as kana.
 - `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch.

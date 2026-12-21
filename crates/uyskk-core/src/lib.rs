@@ -1,5 +1,6 @@
 mod config;
 mod dictionary;
+mod engine;
 mod kana;
 mod key;
 mod keymap;
@@ -7,6 +8,7 @@ mod romaji;
 
 pub use config::Config;
 pub use dictionary::{Candidate, Dictionary, LookupError, LookupKey, MemoryDictionary, Okuri};
+pub use engine::{Candidates, Engine, InputMode, Preedit, ProcessResult, Snapshot};
 pub use kana::{to_fullwidth_ascii, to_halfwidth_katakana, to_katakana};
 pub use key::{Key, KeyEvent, Modifiers, ParseKeyError, parse_key_sequence};
 pub use keymap::{Function, Keymap};

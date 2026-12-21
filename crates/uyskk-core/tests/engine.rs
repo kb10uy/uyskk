@@ -1,0 +1,489 @@
+use std::sync::{Arc, Mutex};
+
+use uyskk_core::{
+    Config, Dictionary, Engine, InputMode, LookupError, LookupKey, MemoryDictionary, Preedit, ProcessResult,
+    parse_key_sequence,
+};
+
+const H: InputMode = InputMode::Hiragana;
+const K: InputMode = InputMode::Katakana;
+const HK: InputMode = InputMode::HalfwidthKatakana;
+const F: InputMode = InputMode::FullwidthAscii;
+const D: InputMode = InputMode::Direct;
+
+type Row = (InputMode, &'static str, &'static str, &'static str, InputMode);
+
+fn dictionary() -> MemoryDictionary {
+    let mut dictionary = MemoryDictionary::new();
+    dictionary.insert("にほんご", &["日本語"]);
+    dictionary.insert("かんじ", &["漢字", "感じ", "幹事"]);
+    dictionary.insert("おくr", &["送", "贈"]);
+    dictionary.insert("かんがe", &["考"]);
+    dictionary.insert("つかt", &["使"]);
+    dictionary.insert("ふn", &["踏"]);
+    dictionary.insert("かんj", &["感"]);
+    dictionary.insert("かk", &["書"]);
+    dictionary
+}
+
+fn engine_with(dictionary: Arc<dyn Dictionary>) -> Engine {
+    Engine::new(Arc::new(Config::default()), dictionary)
+}
+
+fn engine() -> Engine {
+    engine_with(Arc::new(dictionary()))
+}
+
+fn feed(engine: &mut Engine, keys: &str) -> String {
+    let keys = parse_key_sequence(keys).unwrap();
+    keys.iter().map(|key| engine.process_key(key).committed).collect()
+}
+
+fn preedit(engine: &Engine) -> String {
+    engine.snapshot().preedit.to_string()
+}
+
+fn consumes(engine: &Engine, keys: &str) -> Vec<bool> {
+    let keys = parse_key_sequence(keys).unwrap();
+    keys.iter().map(|key| engine.would_consume(key)).collect()
+}
+
+#[track_caller]
+fn check(rows: &[Row]) {
+    for &(mode, keys, expected_preedit, expected_committed, expected_mode) in rows {
+        let mut engine = engine();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str(), engine.snapshot().mode),
+            (expected_preedit, expected_committed, expected_mode),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[track_caller]
+fn check_steps(steps: &[(&str, &str, &str)]) {
+    let mut engine = engine();
+    for (index, &(key, expected_preedit, expected_committed)) in steps.iter().enumerate() {
+        let committed = feed(&mut engine, key);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "step {index}: {key}"
+        );
+    }
+}
+
+#[test]
+fn switches_input_modes() {
+    check(&[
+        (H, "q", "", "", K),
+        (H, "C-q", "", "", HK),
+        (H, "l", "", "", D),
+        (H, "L", "", "", F),
+        (K, "q", "", "", H),
+        (K, "C-q", "", "", HK),
+        (K, "l", "", "", D),
+        (HK, "q", "", "", H),
+        (HK, "C-q", "", "", H),
+        (D, "C-j", "", "", H),
+        (F, "C-j", "", "", H),
+        (H, "C-j", "", "", H),
+        (K, "C-j", "", "", K),
+        (H, "n q", "", "ん", K),
+        (K, "n l", "", "ン", D),
+        (H, "k q", "", "", K),
+        (H, "l q l L C-j", "", "", H),
+    ]);
+}
+
+#[test]
+fn types_fullwidth_ascii() {
+    check(&[
+        (F, "a B 1 SPC ~", "", "ａＢ１\u{3000}～", F),
+        (F, "q l L x", "", "ｑｌＬｘ", F),
+        (F, "RET DEL C-a あ", "", "", F),
+    ]);
+}
+
+#[test]
+fn types_kana() {
+    check(&[
+        (H, "k", "k", "", H),
+        (H, "k a", "", "か", H),
+        (H, "k y", "ky", "", H),
+        (H, "k y o u", "", "きょう", H),
+        (H, "g a k k o u", "", "がっこう", H),
+        (H, "h o n n", "", "ほん", H),
+        (H, "h o n d a", "", "ほんだ", H),
+        (H, "k z a", "", "ざ", H),
+        (H, "z l", "", "→", H),
+        (H, "x a", "", "ぁ", H),
+        (H, "x t u", "", "っ", H),
+        (H, "1 2 !", "", "12!", H),
+        (H, "X Q", "", "XQ", H),
+        (H, "あ", "", "あ", H),
+        (K, "t e s u t o", "", "テスト", K),
+        (K, "v u", "", "ヴ", K),
+        (HK, "g a [ - ] .", "", "ｶﾞ｢ｰ｣｡", HK),
+    ]);
+}
+
+#[test]
+fn handles_pending_romaji() {
+    check(&[
+        (H, "n SPC", "", "ん ", H),
+        (H, "k SPC", "", " ", H),
+        (H, "a SPC", "", "あ", H),
+        (H, "n RET", "", "ん", H),
+        (H, "n C-j", "", "ん", H),
+        (H, "k C-g", "", "", H),
+        (H, "n ESC", "", "", H),
+        (H, "k y DEL", "k", "", H),
+        (H, "k y C-h C-h", "", "", H),
+        (H, "k Left", "k", "", H),
+    ]);
+}
+
+#[test]
+fn composes_readings() {
+    check(&[
+        (H, "N", "▽n", "", H),
+        (H, "N i", "▽に", "", H),
+        (H, "A", "▽あ", "", H),
+        (H, "K A", "▽か", "", H),
+        (H, "n K a", "▽か", "ん", H),
+        (H, "N i h o n g o", "▽にほんご", "", H),
+        (H, "K a 1", "▽か1", "", H),
+        (K, "N i h o n g o", "▽ニホンゴ", "", K),
+        (HK, "G a", "▽ｶﾞ", "", HK),
+        (H, "N i C-j", "", "に", H),
+        (H, "N i RET", "", "に", H),
+        (H, "N i n C-j", "", "にん", H),
+        (H, "N i C-g", "", "", H),
+        (H, "N i ESC", "", "", H),
+        (H, "N i DEL", "▽", "", H),
+        (H, "N i DEL DEL", "", "", H),
+        (H, "N i k DEL", "▽に", "", H),
+        (H, "N i l", "", "に", D),
+        (H, "N i L", "", "に", F),
+        (H, "N i Left TAB C-c", "▽に", "", H),
+    ]);
+}
+
+#[test]
+fn commits_readings_in_another_kana() {
+    check(&[
+        (H, "N i q", "", "ニ", H),
+        (H, "N i n q", "", "ニン", H),
+        (K, "N i q", "", "に", K),
+        (HK, "N i q", "", "に", HK),
+        (H, "G a C-q", "", "ｶﾞ", H),
+        (K, "G a C-q", "", "ｶﾞ", K),
+        (HK, "G a C-q", "", "が", HK),
+    ]);
+}
+
+#[test]
+fn converts_without_okurigana() {
+    check(&[
+        (H, "N i h o n g o SPC", "▼日本語", "", H),
+        (K, "N i h o n g o SPC", "▼日本語", "", K),
+        (H, "N i h o n g o SPC C-j", "", "日本語", H),
+        (H, "N i h o n g o SPC RET", "", "日本語", H),
+        (H, "K a n j i SPC", "▼漢字", "", H),
+        (H, "K a n j i SPC SPC", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC SPC SPC SPC", "▼幹事", "", H),
+        (H, "K a n j i SPC SPC x", "▼漢字", "", H),
+        (H, "K a n j i SPC x", "▽かんじ", "", H),
+        (H, "K a n j i SPC C-g", "▽かんじ", "", H),
+        (H, "K a n j i SPC ESC SPC", "▼漢字", "", H),
+        (H, "K a n j i SPC Left TAB", "▼漢字", "", H),
+        (H, "H o g e SPC", "▽ほげ", "", H),
+        (H, "K a n SPC", "▽かん", "", H),
+        (H, "N SPC", "▽ん", "", H),
+        (H, "Z DEL SPC", "▽", "", H),
+    ]);
+}
+
+#[test]
+fn leaves_selection_by_other_keys() {
+    check(&[
+        (H, "K a n j i SPC k a", "", "漢字か", H),
+        (H, "K a n j i SPC N", "▽n", "漢字", H),
+        (H, "K a n j i SPC SPC 1", "", "感じ1", H),
+        (H, "K a n j i SPC q", "", "漢字", K),
+        (H, "K a n j i SPC C-q", "", "漢字", HK),
+        (H, "K a n j i SPC l", "", "漢字", D),
+        (H, "K a n j i SPC L", "", "漢字", F),
+        (H, "K a n j i SPC DEL", "", "漢", H),
+        (H, "K a n j i SPC SPC C-h", "", "感", H),
+    ]);
+}
+
+#[test]
+fn converts_with_okurigana() {
+    check(&[
+        (H, "O k u R", "▽おく*r", "", H),
+        (H, "O k u R u", "▼送る", "", H),
+        (H, "O k u R u SPC", "▼贈る", "", H),
+        (H, "O k u R u C-j", "", "送る", H),
+        (H, "O k u R u k", "k", "送る", H),
+        (H, "O k u R u C-g", "▽おくる", "", H),
+        (H, "O k u R u x", "▽おくる", "", H),
+        (H, "O k u R u DEL", "", "送", H),
+        (K, "O k u R u", "▼送ル", "", K),
+        (K, "O k u R u C-j", "", "送ル", K),
+        (H, "K a n g a E", "▼考え", "", H),
+        (H, "T u k a T t", "▽つか*っt", "", H),
+        (H, "T u k a T t e", "▼使って", "", H),
+        (H, "F u N d", "▽ふ*んd", "", H),
+        (H, "F u N d a", "▼踏んだ", "", H),
+        (H, "K a n J", "▽かん*j", "", H),
+        (H, "K a n J i", "▼感じ", "", H),
+        (H, "H o g e R u", "▽ほげる", "", H),
+    ]);
+}
+
+#[test]
+fn edits_unfinished_okurigana() {
+    check(&[
+        (H, "O k u R DEL", "▽おく", "", H),
+        (H, "O k u R DEL DEL", "▽お", "", H),
+        (H, "T u k a T t DEL", "▽つか*っ", "", H),
+        (H, "T u k a T t DEL DEL", "▽つか", "", H),
+        (H, "T u k a T t DEL t e", "▼使って", "", H),
+        (H, "O k u R SPC", "▽おく*r", "", H),
+        (H, "O k u R C-j", "", "おく", H),
+        (H, "O k u R q", "", "オク", H),
+        (H, "O k u R C-g", "", "", H),
+        (H, "T u k a T t C-j", "", "つかっ", H),
+    ]);
+}
+
+#[test]
+fn reports_each_step() {
+    check_steps(&[
+        ("K", "▽k", ""),
+        ("a", "▽か", ""),
+        ("K", "▽か*k", ""),
+        ("u", "▼書く", ""),
+        ("C-j", "", "書く"),
+    ]);
+    check_steps(&[
+        ("K", "▽k", ""),
+        ("a", "▽か", ""),
+        ("n", "▽かn", ""),
+        ("j", "▽かんj", ""),
+        ("i", "▽かんじ", ""),
+        ("SPC", "▼漢字", ""),
+        ("SPC", "▼感じ", ""),
+        ("t", "t", "感じ"),
+        ("o", "", "と"),
+    ]);
+}
+
+#[test]
+fn passes_keys_through_in_direct_mode() {
+    let mut engine = engine();
+    engine.set_mode(D);
+    assert_eq!(consumes(&engine, "a K q l RET SPC DEL C-c"), [false; 8]);
+    assert_eq!(consumes(&engine, "C-j"), [true]);
+}
+
+#[test]
+fn consumes_only_text_in_fullwidth_ascii_mode() {
+    let mut engine = engine();
+    engine.set_mode(F);
+    assert_eq!(consumes(&engine, "a ~ SPC C-j"), [true; 4]);
+    assert_eq!(consumes(&engine, "RET DEL ESC C-a A-a S-SPC Left あ"), [false; 8]);
+}
+
+#[test]
+fn consumes_only_meaningful_keys_while_idle() {
+    let engine = engine();
+    assert_eq!(consumes(&engine, "a K 1 x あ q C-q l L C-j"), [true; 10]);
+    assert_eq!(
+        consumes(&engine, "RET C-m DEL C-h ESC C-g SPC S-SPC TAB Left C-c A-x"),
+        [false; 12]
+    );
+}
+
+#[test]
+fn consumes_every_key_while_composing() {
+    for keys in ["k", "K a", "O k u R", "K a n j i SPC"] {
+        let mut engine = engine();
+        feed(&mut engine, keys);
+        assert_eq!(
+            consumes(&engine, "a RET C-m DEL C-h ESC C-g SPC S-SPC TAB Left C-c A-x"),
+            [true; 13],
+            "{keys}"
+        );
+    }
+}
+
+#[test]
+fn leaves_state_alone_for_unconsumed_keys() {
+    let mut engine = engine();
+    for key in parse_key_sequence("RET DEL SPC C-c Left").unwrap() {
+        assert_eq!(engine.process_key(&key), ProcessResult::default());
+    }
+    assert_eq!(preedit(&engine), "");
+}
+
+#[test]
+fn exposes_structured_preedit_and_candidates() {
+    let mut engine = engine();
+    assert_eq!(engine.snapshot().preedit, Preedit::Normal { pending: String::new() });
+
+    feed(&mut engine, "T u k a T t");
+    let snapshot = engine.snapshot();
+    assert_eq!(
+        snapshot.preedit,
+        Preedit::Composing {
+            reading: "つか".to_owned(),
+            okuri: Some("っ".to_owned()),
+            pending: "t".to_owned(),
+        }
+    );
+    assert_eq!(snapshot.candidates, None);
+
+    feed(&mut engine, "e");
+    assert_eq!(
+        engine.snapshot().preedit,
+        Preedit::Selecting {
+            candidate: "使".to_owned(),
+            okuri: "って".to_owned(),
+        }
+    );
+
+    feed(&mut engine, "C-j K a n j i SPC SPC");
+    let candidates = engine.snapshot().candidates.unwrap();
+    let texts: Vec<_> = candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(texts, ["漢字", "感じ", "幹事"]);
+    assert_eq!(candidates.selected, 1);
+}
+
+#[test]
+fn reset_discards_uncommitted_input() {
+    for keys in ["k", "K a n", "O k u R", "K a n j i SPC"] {
+        let mut engine = engine();
+        engine.set_mode(K);
+        feed(&mut engine, keys);
+        engine.reset();
+        let snapshot = engine.snapshot();
+        assert_eq!(
+            (
+                snapshot.preedit.to_string().as_str(),
+                snapshot.candidates,
+                snapshot.mode
+            ),
+            ("", None, K),
+            "{keys}"
+        );
+    }
+}
+
+type RecordedKey = (String, Option<(char, String)>);
+type LookupRow = (InputMode, &'static str, &'static str, Option<(char, &'static str)>);
+
+#[derive(Default)]
+struct Recording {
+    keys: Mutex<Vec<RecordedKey>>,
+}
+
+impl Dictionary for Recording {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, LookupError> {
+        let okuri = key.okuri.map(|okuri| (okuri.consonant, okuri.kana.to_owned()));
+        self.keys.lock().unwrap().push((key.stem.to_owned(), okuri));
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn builds_lookup_keys() {
+    let rows: &[LookupRow] = &[
+        (H, "N i h o n g o SPC", "にほんご", None),
+        (K, "N i h o n g o SPC", "にほんご", None),
+        (H, "K a n SPC", "かん", None),
+        (H, "K a I", "か", Some(('i', "い"))),
+        (H, "O k u R u", "おく", Some(('r', "る"))),
+        (K, "O k u R u", "おく", Some(('r', "る"))),
+        (H, "K a n g a E", "かんが", Some(('e', "え"))),
+        (H, "T u k a T t e", "つか", Some(('t', "って"))),
+        (H, "F u N d a", "ふ", Some(('n', "んだ"))),
+        (H, "K a n J i", "かん", Some(('j', "じ"))),
+        (H, "O k u s S u", "おくっ", Some(('s', "す"))),
+        (H, "O k u R k u", "おく", Some(('k', "く"))),
+        (H, "A k A", "あ", Some(('k', "か"))),
+    ];
+    for &(mode, keys, stem, okuri) in rows {
+        let recording = Arc::new(Recording::default());
+        let mut engine = engine_with(recording.clone());
+        engine.set_mode(mode);
+        feed(&mut engine, keys);
+        let expected = (
+            stem.to_owned(),
+            okuri.map(|(consonant, kana)| (consonant, kana.to_owned())),
+        );
+        assert_eq!(*recording.keys.lock().unwrap(), [expected], "{mode:?}: {keys}");
+    }
+}
+
+struct Failing;
+
+impl Dictionary for Failing {
+    fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, LookupError> {
+        Err(LookupError::new("unavailable"))
+    }
+}
+
+#[test]
+fn reports_lookup_errors() {
+    let mut engine = engine_with(Arc::new(Failing));
+    feed(&mut engine, "N i");
+    let result = engine.process_key(&"SPC".parse().unwrap());
+    assert_eq!(
+        result,
+        ProcessResult {
+            consumed: true,
+            committed: String::new(),
+            error: Some(LookupError::new("unavailable")),
+        }
+    );
+    assert_eq!(preedit(&engine), "▽に");
+}
+
+#[test]
+fn keeps_invariants_for_random_key_sequences() {
+    let keys = parse_key_sequence(
+        "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
+         C-q C-j C-g C-h C-m C-c A-x RET SPC S-SPC DEL ESC TAB Left Delete",
+    )
+    .unwrap();
+    let mut engine = engine();
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    for _ in 0..50_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let key = &keys[(seed % keys.len() as u64) as usize];
+
+        let before = (preedit(&engine), engine.snapshot().mode);
+        let expected = engine.would_consume(key);
+        let result = engine.process_key(key);
+        assert_eq!(result.consumed, expected, "{key:?}");
+        if !result.consumed {
+            assert_eq!(result, ProcessResult::default(), "{key:?}");
+            assert_eq!((preedit(&engine), engine.snapshot().mode), before, "{key:?}");
+        }
+        if let Some(candidates) = engine.snapshot().candidates {
+            assert!(candidates.selected < candidates.items.len());
+        }
+    }
+}

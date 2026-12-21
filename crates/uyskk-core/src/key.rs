@@ -49,6 +49,14 @@ impl KeyEvent {
             },
         }
     }
+
+    pub(crate) fn text(&self) -> Option<char> {
+        match self.key {
+            Key::Char(ch) if !self.modifiers.ctrl && !self.modifiers.alt => Some(ch),
+            Key::Space if self.modifiers == Modifiers::default() => Some(' '),
+            _ => None,
+        }
+    }
 }
 
 impl From<Key> for KeyEvent {
@@ -170,5 +178,14 @@ mod tests {
         );
         assert_eq!(parse_key_sequence(""), Ok(Vec::new()));
         assert!(parse_key_sequence("a bc").is_err());
+    }
+
+    #[test]
+    fn text_excludes_shortcuts() {
+        assert_eq!(KeyEvent::new(Key::Char('a')).text(), Some('a'));
+        assert_eq!(KeyEvent::new(Key::Space).text(), Some(' '));
+        assert_eq!(KeyEvent::ctrl(Key::Char('a')).text(), None);
+        assert_eq!("S-SPC".parse::<KeyEvent>().unwrap().text(), None);
+        assert_eq!(KeyEvent::new(Key::Enter).text(), None);
     }
 }
