@@ -243,6 +243,8 @@ fn converts_with_okurigana() {
         (H, "K a n J", "▽かん*j", "", H),
         (H, "K a n J i", "▼感じ", "", H),
         (H, "H o g e R u", "▽ほげる", "", H),
+        (H, "K a K .", "▼書。", "", H),
+        (H, "K a K 1", "▼書1", "", H),
     ]);
 }
 
