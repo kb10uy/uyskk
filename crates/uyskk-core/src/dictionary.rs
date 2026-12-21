@@ -1,0 +1,103 @@
+use std::{collections::HashMap, error::Error, fmt};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Okuri<'a> {
+    pub consonant: char,
+    pub kana: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookupKey<'a> {
+    pub stem: &'a str,
+    pub okuri: Option<Okuri<'a>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub text: String,
+    pub annotation: Option<String>,
+}
+
+impl Candidate {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            annotation: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupError {
+    message: String,
+}
+
+impl LookupError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for LookupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for LookupError {}
+
+pub trait Dictionary {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MemoryDictionary {
+    entries: HashMap<String, Vec<Candidate>>,
+}
+
+impl MemoryDictionary {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, key: &str, candidates: &[&str]) {
+        self.entries
+            .insert(key.to_owned(), candidates.iter().copied().map(Candidate::new).collect());
+    }
+}
+
+impl Dictionary for MemoryDictionary {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+        let mut entry = key.stem.to_owned();
+        entry.extend(key.okuri.map(|okuri| okuri.consonant));
+        Ok(self.entries.get(&entry).cloned().unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(dictionary: &MemoryDictionary, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
+        let candidates = dictionary.lookup(&LookupKey { stem, okuri }).unwrap();
+        candidates.into_iter().map(|candidate| candidate.text).collect()
+    }
+
+    #[test]
+    fn looks_up_entries_by_stem_and_consonant() {
+        let mut dictionary = MemoryDictionary::new();
+        dictionary.insert("かんじ", &["漢字", "幹事"]);
+        dictionary.insert("おくr", &["送"]);
+
+        assert_eq!(texts(&dictionary, "かんじ", None), ["漢字", "幹事"]);
+        let okuri = Okuri {
+            consonant: 'r',
+            kana: "る",
+        };
+        assert_eq!(texts(&dictionary, "おく", Some(okuri)), ["送"]);
+        assert!(texts(&dictionary, "おく", None).is_empty());
+        assert!(texts(&dictionary, "みとうろく", None).is_empty());
+    }
+}
