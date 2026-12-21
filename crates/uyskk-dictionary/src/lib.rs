@@ -1,4 +1,5 @@
 mod decode;
+mod jisx0213;
 mod parse;
 
 use std::{collections::HashMap, fs, io, path::Path};
