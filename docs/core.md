@@ -136,7 +136,11 @@ The okurigana starts at a conversion point.
 - If romaji remains pending, kana produced by the key joins the reading and the okurigana starts empty. `K a n J` shows `▽かん*j`.
 - Kana typed after that joins the okurigana. Conversion starts when the okurigana is not empty and no romaji is pending. `T u k a T t e` looks up `つか` with okurigana `って`, and `F u N d a` looks up `ふ` with okurigana `んだ`.
 
-The okurigana consonant is the first romaji character of the first okurigana kana.
+The okurigana consonant comes from the okurigana kana, not from the keys typed, so that it matches the keys of existing SKK dictionaries. It follows DDSKK.
+
+- The first kana decides it. `ち` gives `t`, `じ` gives `j`, `ふ` gives `h`, `ん` gives `n`, and a vowel gives itself. `M a C h i` looks up `ま` with consonant `t`.
+- A `っ` followed by another kana takes the consonant of that kana.
+- If that character is not a hiragana from `ぁ` to `ん`, the consonant is the key typed at the conversion point. `K a K .` looks up `か` with consonant `k` and okurigana `。`.
 
 If the lookup finds nothing, the okurigana joins the reading and the state stays ▽.
 

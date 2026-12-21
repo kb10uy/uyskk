@@ -3,7 +3,7 @@ use std::{fmt, mem, sync::Arc};
 use crate::{
     config::Config,
     dictionary::{Candidate, Dictionary, LookupError, LookupKey, Okuri},
-    kana::{to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
+    kana::{okuri_consonant, to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
     key::{Key, KeyEvent},
     keymap::Function,
 };
@@ -84,7 +84,7 @@ pub struct Snapshot<'a> {
 }
 
 struct OkuriInput {
-    consonant: char,
+    point: char,
     kana: String,
 }
 
@@ -337,9 +337,8 @@ impl Engine {
             self.commit(self.mode, result);
         }
 
-        let first = self.pending.chars().next().unwrap_or(ch);
         let kana = self.config.romaji.feed(&mut self.pending, ch);
-        let rest = self.pending.chars().next();
+        let complete = self.pending.is_empty();
         let ready = match &mut self.state {
             State::Normal if !point => {
                 result.committed.push_str(&self.mode.kana(&kana));
@@ -347,38 +346,32 @@ impl Engine {
             }
             State::Normal => {
                 let mut reading = String::new();
-                if rest.is_some() {
-                    result.committed.push_str(&self.mode.kana(&kana));
-                } else {
+                if complete {
                     reading = kana;
+                } else {
+                    result.committed.push_str(&self.mode.kana(&kana));
                 }
                 self.state = State::Composing(Composing { reading, okuri: None });
                 false
             }
             State::Composing(composing) => {
                 match &mut composing.okuri {
-                    Some(okuri) => {
-                        if okuri.kana.is_empty()
-                            && kana.is_empty()
-                            && let Some(rest) = rest
-                        {
-                            okuri.consonant = rest;
-                        }
-                        okuri.kana.push_str(&kana);
-                    }
-                    None if point && !composing.reading.is_empty() => match rest {
-                        Some(rest) => {
+                    Some(okuri) => okuri.kana.push_str(&kana),
+                    None if point && !composing.reading.is_empty() => {
+                        let mut okuri = OkuriInput {
+                            point: ch,
+                            kana: String::new(),
+                        };
+                        if complete {
+                            okuri.kana = kana;
+                        } else {
                             composing.reading.push_str(&kana);
-                            composing.okuri = Some(OkuriInput {
-                                consonant: rest,
-                                kana: String::new(),
-                            });
                         }
-                        None => composing.okuri = Some(OkuriInput { consonant: first, kana }),
-                    },
+                        composing.okuri = Some(okuri);
+                    }
                     None => composing.reading.push_str(&kana),
                 }
-                rest.is_none() && !composing.okuri_kana().is_empty()
+                complete && !composing.okuri_kana().is_empty()
             }
             State::Selecting(_) => false,
         };
@@ -468,7 +461,7 @@ impl Engine {
         let key = LookupKey {
             stem: &composing.reading,
             okuri: composing.okuri.as_ref().map(|okuri| Okuri {
-                consonant: okuri.consonant,
+                consonant: okuri_consonant(&okuri.kana).unwrap_or(okuri.point),
                 kana: &okuri.kana,
             }),
         };
