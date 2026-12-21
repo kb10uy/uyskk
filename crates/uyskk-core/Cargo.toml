@@ -1,0 +1,8 @@
+[package]
+name = "uyskk-core"
+description = "Portable SKK conversion engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true

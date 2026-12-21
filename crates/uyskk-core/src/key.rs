@@ -1,0 +1,174 @@
+use std::{error::Error, fmt, str::FromStr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Key {
+    Char(char),
+    Space,
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub modifiers: Modifiers,
+}
+
+impl KeyEvent {
+    pub fn new(key: Key) -> Self {
+        Self {
+            key,
+            modifiers: Modifiers::default(),
+        }
+    }
+
+    pub fn ctrl(key: Key) -> Self {
+        Self {
+            key,
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+        }
+    }
+}
+
+impl From<Key> for KeyEvent {
+    fn from(key: Key) -> Self {
+        Self::new(key)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseKeyError(String);
+
+impl fmt::Display for ParseKeyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid key: {}", self.0)
+    }
+}
+
+impl Error for ParseKeyError {}
+
+impl FromStr for KeyEvent {
+    type Err = ParseKeyError;
+
+    fn from_str(token: &str) -> Result<Self, Self::Err> {
+        let mut modifiers = Modifiers::default();
+        let mut name = token;
+        loop {
+            let mut chars = name.chars();
+            let flag = match (chars.next(), chars.next(), chars.next()) {
+                (Some('S'), Some('-'), Some(_)) => &mut modifiers.shift,
+                (Some('C'), Some('-'), Some(_)) => &mut modifiers.ctrl,
+                (Some('A'), Some('-'), Some(_)) => &mut modifiers.alt,
+                _ => break,
+            };
+            *flag = true;
+            name = &name[2..];
+        }
+
+        let key = match name {
+            "SPC" => Key::Space,
+            "RET" => Key::Enter,
+            "TAB" => Key::Tab,
+            "DEL" => Key::Backspace,
+            "ESC" => Key::Escape,
+            "Delete" => Key::Delete,
+            "Left" => Key::Left,
+            "Right" => Key::Right,
+            "Up" => Key::Up,
+            "Down" => Key::Down,
+            "Home" => Key::Home,
+            "End" => Key::End,
+            "PageUp" => Key::PageUp,
+            "PageDown" => Key::PageDown,
+            _ => {
+                let mut chars = name.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(ch), None) => Key::Char(ch),
+                    _ => return Err(ParseKeyError(token.to_owned())),
+                }
+            }
+        };
+        Ok(Self { key, modifiers })
+    }
+}
+
+pub fn parse_key_sequence(sequence: &str) -> Result<Vec<KeyEvent>, ParseKeyError> {
+    sequence.split_whitespace().map(str::parse).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_characters_and_named_keys() {
+        assert_eq!("a".parse(), Ok(KeyEvent::new(Key::Char('a'))));
+        assert_eq!("A".parse(), Ok(KeyEvent::new(Key::Char('A'))));
+        assert_eq!("-".parse(), Ok(KeyEvent::new(Key::Char('-'))));
+        assert_eq!("あ".parse(), Ok(KeyEvent::new(Key::Char('あ'))));
+        assert_eq!("SPC".parse(), Ok(KeyEvent::new(Key::Space)));
+        assert_eq!("DEL".parse(), Ok(KeyEvent::new(Key::Backspace)));
+        assert_eq!("Delete".parse(), Ok(KeyEvent::new(Key::Delete)));
+    }
+
+    #[test]
+    fn parses_modifiers() {
+        assert_eq!("C-j".parse(), Ok(KeyEvent::ctrl(Key::Char('j'))));
+        assert_eq!("C--".parse(), Ok(KeyEvent::ctrl(Key::Char('-'))));
+        assert_eq!(
+            "C-A-S-SPC".parse(),
+            Ok(KeyEvent {
+                key: Key::Space,
+                modifiers: Modifiers {
+                    shift: true,
+                    ctrl: true,
+                    alt: true,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_tokens() {
+        assert!("".parse::<KeyEvent>().is_err());
+        assert!("ab".parse::<KeyEvent>().is_err());
+        assert!("X-a".parse::<KeyEvent>().is_err());
+        assert!("C-".parse::<KeyEvent>().is_err());
+    }
+
+    #[test]
+    fn parses_sequences() {
+        assert_eq!(
+            parse_key_sequence("K a SPC C-j"),
+            Ok(vec![
+                KeyEvent::new(Key::Char('K')),
+                KeyEvent::new(Key::Char('a')),
+                KeyEvent::new(Key::Space),
+                KeyEvent::ctrl(Key::Char('j')),
+            ])
+        );
+        assert_eq!(parse_key_sequence(""), Ok(Vec::new()));
+        assert!(parse_key_sequence("a bc").is_err());
+    }
+}
