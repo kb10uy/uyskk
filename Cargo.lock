@@ -69,4 +69,5 @@ name = "uyskk-repl"
 version = "0.1.0"
 dependencies = [
  "uyskk-core",
+ "uyskk-dictionary",
 ]

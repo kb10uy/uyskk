@@ -220,7 +220,15 @@ Tests feed key sequences to the engine without a frontend.
 - Step tables check the preedit and the committed text after every key.
 - A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
 
-`uyskk-repl` in `tools/` reads key sequences from standard input, one line at a time, and prints the input mode, the committed text, the preedit, the candidates, and the keys passed through. State carries over between lines. It uses a small built-in dictionary until dictionary files can be loaded.
+`uyskk-repl` in `tools/` reads key sequences from standard input, one line at a time, and prints the input mode, the committed text, the preedit, the candidates, the selected annotation if present, and the keys passed through. State carries over between lines. It uses a small built-in dictionary when no files are specified.
+
+```sh
+cargo run -p uyskk-repl -- --dict SKK-JISYO.L --encoding shift_jis --dict personal.dic
+```
+
+Each `--encoding` applies only to the immediately following `--dict`. Otherwise the loader checks for a BOM, then a first-line declaration such as `;; -*- coding: euc-jp -*-`, then tries UTF-8 and finally EUC-JP. Unknown encodings and decoding failures stop startup. Malformed entries produce warnings with file names and line numbers.
+
+Later files take priority. Within a file, matching okurigana blocks come first, followed by ordinary candidates in file order. The first occurrence of each candidate text determines its annotation. The reader decodes literal `concat` strings in candidates and annotations without running Lisp.
 
 ## Outside the first scope
 

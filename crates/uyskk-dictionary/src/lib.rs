@@ -66,11 +66,11 @@ impl Dictionary for SkkDictionary {
 /// Dictionaries in configuration order, with the highest priority last.
 #[derive(Default)]
 pub struct DictionaryStack {
-    dictionaries: Vec<Box<dyn Dictionary>>,
+    dictionaries: Vec<Box<dyn Dictionary + Send + Sync>>,
 }
 
 impl DictionaryStack {
-    pub fn push(&mut self, dictionary: impl Dictionary + 'static) {
+    pub fn push(&mut self, dictionary: impl Dictionary + Send + Sync + 'static) {
         self.dictionaries.push(Box::new(dictionary));
     }
 }

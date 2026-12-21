@@ -1,9 +1,12 @@
 use std::{
+    env,
     io::{self, BufRead},
+    path::PathBuf,
     sync::Arc,
 };
 
-use uyskk_core::{Config, Engine, KeyEvent, MemoryDictionary};
+use uyskk_core::{Config, Dictionary, Engine, KeyEvent, MemoryDictionary};
+use uyskk_dictionary::{DictionaryStack, SkkDictionary};
 
 const ENTRIES: &[(&str, &[&str])] = &[
     ("にほんご", &["日本語"]),
@@ -16,12 +19,45 @@ const ENTRIES: &[(&str, &[&str])] = &[
     ("かんがe", &["考"]),
 ];
 
-fn main() -> io::Result<()> {
-    let mut dictionary = MemoryDictionary::new();
-    for (key, candidates) in ENTRIES {
-        dictionary.insert(key, candidates);
+fn load_dictionary() -> io::Result<Arc<dyn Dictionary>> {
+    let mut args = env::args_os().skip(1);
+    if args.len() == 0 {
+        let mut dictionary = MemoryDictionary::new();
+        for (key, candidates) in ENTRIES {
+            dictionary.insert(key, candidates);
+        }
+        return Ok(Arc::new(dictionary));
     }
-    let mut engine = Engine::new(Arc::new(Config::default()), Arc::new(dictionary));
+    let usage = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: uyskk-repl [[--encoding LABEL] --dict PATH]...",
+        )
+    };
+    let mut stack = DictionaryStack::default();
+    while let Some(mut option) = args.next() {
+        let encoding = if option == "--encoding" {
+            let label = args.next().and_then(|arg| arg.into_string().ok()).ok_or_else(usage)?;
+            option = args.next().ok_or_else(usage)?;
+            Some(label)
+        } else {
+            None
+        };
+        if option != "--dict" {
+            return Err(usage());
+        }
+        let path = PathBuf::from(args.next().ok_or_else(usage)?);
+        let dictionary = SkkDictionary::load(&path, encoding.as_deref(), |line, reason| {
+            eprintln!("{}:{line}: {reason}", path.display());
+        })
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+        stack.push(dictionary);
+    }
+    Ok(Arc::new(stack))
+}
+
+fn main() -> io::Result<()> {
+    let mut engine = Engine::new(Arc::new(Config::default()), load_dictionary()?);
 
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -52,6 +88,9 @@ fn main() -> io::Result<()> {
         if let Some(candidates) = snapshot.candidates {
             let texts: Vec<_> = candidates.items.iter().map(|candidate| &candidate.text).collect();
             println!("candidates: {texts:?}, selected: {}", candidates.selected);
+            if let Some(annotation) = &candidates.items[candidates.selected].annotation {
+                println!("annotation: {annotation:?}");
+            }
         }
         if !passed.is_empty() {
             println!("passed through: {}", passed.join(" "));
