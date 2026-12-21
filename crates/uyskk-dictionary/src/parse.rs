@@ -51,15 +51,12 @@ fn push_candidate(field: &str, candidates: &mut Vec<Candidate>) -> ParseResult<(
 }
 
 fn literal(value: &str) -> ParseResult<Option<String>> {
-    // Parenthesized words such as (株) are ordinary candidates.
-    if !value
-        .strip_prefix('(')
-        .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()))
-    {
+    let Some(args) = value
+        .strip_prefix("(concat")
+        .and_then(|s| s.strip_suffix(')'))
+        .filter(|s| s.is_empty() || s.starts_with([' ', '"']))
+    else {
         return Ok(Some(value.to_owned()));
-    }
-    let Some(args) = value.strip_prefix("(concat").and_then(|s| s.strip_suffix(')')) else {
-        return Ok(None);
     };
     let mut args = args.trim();
     let mut result = String::new();
@@ -99,12 +96,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decodes_literal_strings_only() {
-        let (_, entry) =
-            entry(r#"io /(concat "I\057" "O");(concat "a\073b\\\"")/(skk-today)/(concat (foo))/(株)/"#).unwrap();
-        assert_eq!(entry.candidates.len(), 2);
-        assert_eq!(entry.candidates[0].text, "I/O");
+    fn decodes_concat_and_keeps_other_parentheses() {
+        let line = r#"io /(concat "I\057" "O");(concat "a\073b\\\"")/(concat (foo))/(skk-today)/(T_T);(for) all/(株)/"#;
+        let (_, entry) = entry(line).unwrap();
+        let texts: Vec<_> = entry.candidates.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["I/O", "(skk-today)", "(T_T)", "(株)"]);
         assert_eq!(entry.candidates[0].annotation.as_deref(), Some("a;b\\\""));
-        assert_eq!(entry.candidates[1].text, "(株)");
+        assert_eq!(entry.candidates[2].annotation.as_deref(), Some("(for) all"));
+    }
+
+    #[test]
+    fn rejects_lines_with_unsupported_concat_escapes() {
+        assert_eq!(
+            entry(r#"x /ok/(concat "a\n")/"#).err(),
+            Some("unsupported concat escape")
+        );
     }
 }

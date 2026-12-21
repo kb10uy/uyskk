@@ -1,11 +1,7 @@
 mod decode;
 mod parse;
 
-use std::{
-    collections::{HashMap, HashSet},
-    fs, io,
-    path::Path,
-};
+use std::{collections::HashMap, fs, io, path::Path};
 
 use parse::Entry;
 use uyskk_core::{Candidate, Dictionary, LookupError, LookupKey};
@@ -54,13 +50,20 @@ impl Dictionary for SkkDictionary {
             .iter()
             .filter(|(kana, _)| key.okuri.is_some_and(|okuri| okuri.kana == kana))
             .flat_map(|(_, candidates)| candidates);
-        let mut seen = HashSet::new();
-        Ok(preferred
-            .chain(&entry.candidates)
-            .filter(|candidate| seen.insert(&candidate.text))
-            .cloned()
-            .collect())
+        Ok(merge(preferred.chain(&entry.candidates).cloned()))
     }
+}
+
+fn merge(candidates: impl IntoIterator<Item = Candidate>) -> Vec<Candidate> {
+    let mut merged: Vec<Candidate> = Vec::new();
+    for candidate in candidates {
+        match merged.iter_mut().find(|existing| existing.text == candidate.text) {
+            Some(existing) if existing.annotation.is_none() => existing.annotation = candidate.annotation,
+            Some(_) => {}
+            None => merged.push(candidate),
+        }
+    }
+    merged
 }
 
 /// Dictionaries in configuration order, with the highest priority last.
@@ -78,15 +81,10 @@ impl DictionaryStack {
 impl Dictionary for DictionaryStack {
     fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
         let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
         for dictionary in self.dictionaries.iter().rev() {
-            for candidate in dictionary.lookup(key)? {
-                if seen.insert(candidate.text.clone()) {
-                    candidates.push(candidate);
-                }
-            }
+            candidates.extend(dictionary.lookup(key)?);
         }
-        Ok(candidates)
+        Ok(merge(candidates))
     }
 }
 
@@ -110,6 +108,27 @@ mod tests {
         let texts: Vec<_> = candidates.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["感じ", "監事", "漢字", "幹事"]);
         assert_eq!(candidates[2].annotation.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn fills_missing_annotations_from_later_occurrences() {
+        let mut stack = DictionaryStack::default();
+        for text in ["おおk /多;many/", "おおk /大;big/多/[く/大/]/"] {
+            stack.push(SkkDictionary::parse(text, |_, e| panic!("{e}")));
+        }
+        let key = LookupKey {
+            stem: "おお",
+            okuri: Some(Okuri {
+                consonant: 'k',
+                kana: "く",
+            }),
+        };
+        let candidates = stack.lookup(&key).unwrap();
+        let annotated: Vec<_> = candidates
+            .iter()
+            .map(|c| (c.text.as_str(), c.annotation.as_deref()))
+            .collect();
+        assert_eq!(annotated, [("大", Some("big")), ("多", Some("many"))]);
     }
 
     #[test]
