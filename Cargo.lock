@@ -104,6 +104,7 @@ name = "uyskk-protocol"
 version = "0.1.0"
 dependencies = [
  "uyskk-core",
+ "windows",
 ]
 
 [[package]]
