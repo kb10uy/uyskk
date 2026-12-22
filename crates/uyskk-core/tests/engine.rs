@@ -478,6 +478,83 @@ fn reports_lookup_errors() {
     assert_eq!(preedit(&engine), "▽に");
 }
 
+#[derive(Default)]
+struct Learning {
+    learned: Mutex<Vec<String>>,
+    fails: bool,
+}
+
+impl Dictionary for Learning {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, DictionaryError> {
+        dictionary().lookup(key)
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &uyskk_core::Candidate) -> Result<(), DictionaryError> {
+        let okuri = key
+            .okuri
+            .map_or(String::new(), |okuri| format!("{}[{}]", okuri.consonant, okuri.kana));
+        let learned = format!("{}{okuri} {}", key.stem, candidate.text);
+        self.learned.lock().unwrap().push(learned);
+        if self.fails {
+            Err(DictionaryError::new("read-only"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn learns_the_candidate_that_is_committed() {
+    let rows = [
+        ("K a n j i SPC C-j", "かんじ 漢字"),
+        ("K a n j i SPC SPC RET", "かんじ 感じ"),
+        ("K a n j i SPC SPC a", "かんじ 感じ"),
+        ("K a n j i SPC SPC SPC q", "かんじ 幹事"),
+        ("K a n j i SPC l", "かんじ 漢字"),
+        ("K a n j i SPC SPC DEL", "かんじ 感じ"),
+        ("O k u R i SPC a", "おくr[り] 贈"),
+        ("K a n g a E r u", "かんがe[え] 考"),
+        ("M a T t e C-j", "まt[って] 待"),
+    ];
+    for (keys, expected) in rows {
+        let dictionary = Arc::new(Learning::default());
+        let mut engine = engine_with(dictionary.clone());
+        feed(&mut engine, keys);
+        assert_eq!(*dictionary.learned.lock().unwrap(), [expected], "{keys}");
+    }
+}
+
+#[test]
+fn learns_nothing_without_a_commit_from_selection() {
+    for keys in [
+        "K a n j i SPC C-g",
+        "K a n j i SPC x",
+        "K a n j i C-j",
+        "K a n j i SPC",
+        "a i",
+    ] {
+        let dictionary = Arc::new(Learning::default());
+        let mut engine = engine_with(dictionary.clone());
+        feed(&mut engine, keys);
+        engine.reset();
+        assert!(dictionary.learned.lock().unwrap().is_empty(), "{keys}");
+    }
+}
+
+#[test]
+fn commits_even_when_learning_fails() {
+    let dictionary = Arc::new(Learning {
+        fails: true,
+        ..Default::default()
+    });
+    let mut engine = engine_with(dictionary);
+    feed(&mut engine, "K a n j i SPC");
+    let result = engine.process_key(&parse_key_sequence("C-j").unwrap()[0]);
+    assert_eq!(result.committed, "漢字");
+    assert_eq!(result.error, Some(DictionaryError::new("read-only")));
+    assert_eq!(preedit(&engine), "");
+}
+
 #[test]
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(

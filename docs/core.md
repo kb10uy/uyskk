@@ -161,6 +161,7 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - A label commits the candidate on its row with its okurigana.
 - `Cancel` returns to ▽. The okurigana joins the reading.
 - `Commit` and `Enter` commit the candidate with its okurigana.
+- Every commit of a candidate tells the dictionary to learn it for the key that was looked up. A failure is reported with the result and does not stop the commit. Leaving ▼ without a commit learns nothing.
 - `Backspace` commits the candidate without its last character.
 - A mode change commits the candidate and switches.
 - Text input commits the candidate and is then handled as in the normal state.
@@ -267,4 +268,4 @@ The first implementation covers the five input modes, conversion with and withou
 | Abbrev mode, prefixes and suffixes, numeric conversion | New functions and lookup key forms |
 | Sticky conversion point | An entry in the conversion point table |
 | Deferred romaji rules for kana keyboards | A flag on a romaji rule |
-| Learning | A candidate keeps the source text to write back |
+| Learning generated candidates | A candidate keeps the source text to write back |

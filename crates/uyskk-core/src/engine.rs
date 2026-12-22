@@ -107,6 +107,16 @@ impl Composing {
         self.okuri.as_ref().map_or("", |okuri| &okuri.kana)
     }
 
+    fn key(&self) -> LookupKey<'_> {
+        LookupKey {
+            stem: &self.reading,
+            okuri: self.okuri.as_ref().map(|okuri| Okuri {
+                consonant: okuri_consonant(&okuri.kana).unwrap_or(okuri.point),
+                kana: &okuri.kana,
+            }),
+        }
+    }
+
     fn unmarked(mut self) -> Self {
         if let Some(okuri) = self.okuri.take() {
             self.reading.push_str(&okuri.kana);
@@ -437,7 +447,17 @@ impl Engine {
                 composing.push(&flushed);
                 result.committed.push_str(&kana.kana(&composing.unmarked().reading));
             }
-            State::Selecting(selecting) => result.committed.push_str(&selecting.text(self.mode)),
+            State::Selecting(selecting) => {
+                result.committed.push_str(&selecting.text(self.mode));
+                self.learn(&selecting, result);
+            }
+        }
+    }
+
+    fn learn(&self, selecting: &Selecting, result: &mut ProcessResult) {
+        let candidate = &selecting.candidates[selecting.index];
+        if let Err(error) = self.dictionary.learn(&selecting.source.key(), candidate) {
+            result.error = Some(error);
         }
     }
 
@@ -475,6 +495,7 @@ impl Engine {
                 let mut text = selecting.text(self.mode);
                 text.pop();
                 result.committed.push_str(&text);
+                self.learn(&selecting, result);
             }
         }
     }
@@ -548,14 +569,7 @@ impl Engine {
         let State::Composing(composing) = mem::replace(&mut self.state, State::Normal) else {
             return;
         };
-        let key = LookupKey {
-            stem: &composing.reading,
-            okuri: composing.okuri.as_ref().map(|okuri| Okuri {
-                consonant: okuri_consonant(&okuri.kana).unwrap_or(okuri.point),
-                kana: &okuri.kana,
-            }),
-        };
-        let candidates = self.dictionary.lookup(&key).unwrap_or_else(|error| {
+        let candidates = self.dictionary.lookup(&composing.key()).unwrap_or_else(|error| {
             result.error = Some(error);
             Vec::new()
         });
