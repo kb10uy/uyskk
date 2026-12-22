@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
+mod dictionary;
 mod identity;
+mod key;
 mod register;
 mod text_service;
 mod thread_bound;

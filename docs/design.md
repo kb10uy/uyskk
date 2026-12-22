@@ -87,6 +87,20 @@ Every COM method catches panics, because unwinding out of one aborts the applica
 
 A 32-bit DLL is left for later.
 
+The DLL registers a category only once the service supports it, so the registration has to be repeated when one is added.
+
+#### Keys and composition
+
+A text service lives on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. The engine starts in direct mode.
+
+- `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text and the new preedit.
+- The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
+- The preedit is the text the engine renders, including `▽` and `▼`.
+- Keys that are neither characters nor named keys of the engine, such as function keys, are never consumed.
+- When the application ends the composition, the service resets the engine and removes the preedit from the document.
+
+Until the resident process exists, the service looks words up in a few built-in entries.
+
 #### Windows drawn by the frontend
 
 The candidate window and the mode chip are popup windows that the DLL creates in the process of the application and draws with Direct2D and DirectWrite.
