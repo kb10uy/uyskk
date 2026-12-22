@@ -6,6 +6,17 @@ use windows::{
     core::{GUID, IUnknown, Interface, Result},
 };
 
+pub fn is_set(manager: &ITfCompartmentMgr, id: &GUID) -> bool {
+    unsafe {
+        manager
+            .GetCompartment(id)
+            .and_then(|compartment| compartment.GetValue())
+    }
+    .ok()
+    .and_then(|value| i32::try_from(&value).ok())
+    .is_some_and(|value| value != 0)
+}
+
 #[derive(Clone)]
 pub struct Compartment {
     compartment: ITfCompartment,

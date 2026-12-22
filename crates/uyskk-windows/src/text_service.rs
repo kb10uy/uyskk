@@ -17,27 +17,36 @@ use windows::{
             Variant::VARIANT,
         },
         UI::TextServices::{
-            CLSID_TF_CategoryMgr, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
-            GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfCompartmentEventSink,
-            ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
-            ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo,
-            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession,
-            ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr,
-            ITfLangBarItemButton, ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl,
-            ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl,
-            ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
-            ITfThreadMgrEventSink_Impl, TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION,
-            TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
-            TfLayoutCode,
+            CLSID_TF_CategoryMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
+            GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_PROP_ATTRIBUTE,
+            IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl,
+            ITfCompartmentMgr, ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
+            ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider,
+            ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfEditSession_Impl,
+            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItemButton,
+            ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx,
+            ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink,
+            ITfThreadFocusSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_AE_NONE,
+            TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ,
+            TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
         },
     },
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
 };
 
 use crate::{
-    candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, clipboard, compartment::Compartment,
-    dictionary::ServerDictionary, display_attribute, drawing::Factories, guard, indicator::Indicator, key, log, mode,
-    server, thread_bound::ThreadBound,
+    candidate_window::CandidateWindow,
+    candidates::Page,
+    chip::ModeChip,
+    clipboard,
+    compartment::{self, Compartment},
+    dictionary::ServerDictionary,
+    display_attribute,
+    drawing::Factories,
+    guard,
+    indicator::Indicator,
+    key, log, mode, scope, server,
+    thread_bound::ThreadBound,
 };
 
 struct Activation {
@@ -61,6 +70,7 @@ struct State {
     engine: RefCell<Engine>,
     dictionary: Arc<ServerDictionary>,
     chip_on_focus: Cell<bool>,
+    concealed: RefCell<Option<ITfContext>>,
     composition: RefCell<Option<ITfComposition>>,
     candidates: RefCell<Option<CandidateWindow>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
@@ -76,7 +86,9 @@ enum Edit {
         page: Option<Page>,
     },
     Reposition,
-    ShowChip,
+    Inspect {
+        chip: bool,
+    },
 }
 
 #[implement(
@@ -105,6 +117,7 @@ impl TextService {
                 engine: RefCell::new(engine),
                 dictionary,
                 chip_on_focus: Cell::new(true),
+                concealed: RefCell::new(None),
                 composition: RefCell::new(None),
                 candidates: RefCell::new(None),
                 layout_watch: RefCell::new(None),
@@ -197,15 +210,38 @@ impl TextService_Impl {
         if let Ok(Some(indicator)) = self.activation(|activation| activation.indicator.clone()) {
             indicator.refresh();
         }
-        self.request_chip(context);
+        self.request_inspection(context, true);
     }
 
-    fn request_chip(&self, context: Option<&ITfContext>) {
+    fn accepts_keys(&self, context: Option<&ITfContext>) -> bool {
+        let Some(context) = context else {
+            return false;
+        };
+        let disabled = context.cast::<ITfCompartmentMgr>().is_ok_and(|compartments| {
+            compartment::is_set(&compartments, &GUID_COMPARTMENT_KEYBOARD_DISABLED)
+                || compartment::is_set(&compartments, &GUID_COMPARTMENT_EMPTYCONTEXT)
+        });
+        let concealed = self.state.get().concealed.borrow();
+        !disabled && !concealed.as_ref().is_some_and(|concealed| same(concealed, context))
+    }
+
+    fn request_inspection(&self, context: Option<&ITfContext>, chip: bool) {
         let Some(context) = context.cloned().or_else(|| self.focused_context()) else {
             return;
         };
-        if let Err(error) = self.request(&context, Edit::ShowChip, TF_ES_READ) {
-            log(&format!("showing the mode chip failed: {error}"));
+        if let Err(error) = self.request(&context, Edit::Inspect { chip }, TF_ES_READ) {
+            log(&format!("inspecting the context failed: {error}"));
+        }
+    }
+
+    fn inspect(&self, cookie: u32, context: &ITfContext, chip: bool) -> Result<()> {
+        let concealed = selection(cookie, context).is_some_and(|range| scope::conceals(cookie, context, &range));
+        *self.state.get().concealed.borrow_mut() = concealed.then(|| context.clone());
+        if chip && self.accepts_keys(Some(context)) {
+            self.show_chip(cookie, context)
+        } else {
+            self.hide_chip();
+            Ok(())
         }
     }
 
@@ -415,16 +451,26 @@ fn select(context: &ITfContext, cookie: u32, range: ITfRange) -> Result<()> {
     result
 }
 
-fn caret_extent(cookie: u32, context: &ITfContext) -> Option<RECT> {
+fn same(left: &ITfContext, right: &ITfContext) -> bool {
+    left.cast::<IUnknown>().ok() == right.cast::<IUnknown>().ok()
+}
+
+fn selection(cookie: u32, context: &ITfContext) -> Option<ITfRange> {
     let mut selection = [TF_SELECTION::default()];
     let mut fetched = 0;
-    let mut extent = RECT::default();
-    let mut clipped = BOOL::default();
     unsafe {
         context
             .GetSelection(cookie, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)
             .ok()?;
-        let range = ManuallyDrop::take(&mut selection[0].range)?;
+        ManuallyDrop::take(&mut selection[0].range)
+    }
+}
+
+fn caret_extent(cookie: u32, context: &ITfContext) -> Option<RECT> {
+    let range = selection(cookie, context)?;
+    let mut extent = RECT::default();
+    let mut clipped = BOOL::default();
+    unsafe {
         let view = context.GetActiveView().ok()?;
         view.GetTextExt(cookie, &range, &mut extent, &mut clipped).ok()?;
     }
@@ -490,6 +536,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.hide_candidates();
             state.candidates.borrow_mut().take();
             state.chip.borrow_mut().take();
+            state.concealed.borrow_mut().take();
             state.engine.borrow_mut().reset();
             state.composition.borrow_mut().take();
             let Some(activation) = state.activation.borrow_mut().take() else {
@@ -529,9 +576,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(())
     }
 
-    fn OnTestKeyDown(&self, _context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
             self.hide_chip();
+            if !self.accepts_keys(context.as_ref()) {
+                return Ok(false.into());
+            }
             let engine = self.state.get().engine.borrow();
             let consumed = key::mode_switch(wparam, engine.snapshot().mode).is_some()
                 || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key));
@@ -546,6 +596,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
             self.hide_chip();
+            if !self.accepts_keys(context.as_ref()) {
+                return Ok(false.into());
+            }
             if let Some(mode) = key::mode_switch(wparam, self.mode()) {
                 self.switch_mode(mode, context.as_ref());
                 return Ok(true.into());
@@ -631,7 +684,9 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
             if self.state.get().publishing.get() {
                 return Ok(());
             }
-            self.adopt_compartments()
+            self.adopt_compartments()?;
+            self.request_inspection(None, false);
+            Ok(())
         })
     }
 }
@@ -639,9 +694,7 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 impl ITfThreadFocusSink_Impl for TextService_Impl {
     fn OnSetThreadFocus(&self) -> Result<()> {
         guard(|| {
-            if self.shows_chip_on_focus() {
-                self.request_chip(None);
-            }
+            self.request_inspection(None, self.shows_chip_on_focus());
             Ok(())
         })
     }
@@ -668,8 +721,8 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         guard(|| {
             let context = focus.as_ref().and_then(|document| unsafe { document.GetTop() }.ok());
             match context {
-                Some(context) if self.shows_chip_on_focus() => self.request_chip(Some(&context)),
-                _ => self.hide_chip(),
+                Some(context) => self.request_inspection(Some(&context), self.shows_chip_on_focus()),
+                None => self.hide_chip(),
             }
             Ok(())
         })
@@ -702,7 +755,7 @@ impl ITfEditSession_Impl for Session_Impl {
                     page,
                 } => self.service.update(cookie, context, committed, preedit, page.as_ref()),
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
-                Edit::ShowChip => self.service.show_chip(cookie, context),
+                Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
             };
             result.inspect_err(|error| log(&format!("edit session failed: {error}")))
         })

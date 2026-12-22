@@ -16,6 +16,7 @@ pub mod mode;
 pub mod placement;
 mod popup;
 mod register;
+mod scope;
 mod server;
 mod text_service;
 mod thread_bound;

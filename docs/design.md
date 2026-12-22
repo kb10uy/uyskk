@@ -160,6 +160,12 @@ A text service lives on one thread, and TSF calls it only there. It owns one eng
 - The 半角/全角 key, as `VK_KANJI`, `VK_OEM_AUTO`, or `VK_OEM_ENLW`, switches direct mode to hiragana and any other mode to direct. `VK_IME_ON` leaves direct mode for hiragana, and `VK_IME_OFF` selects direct mode. The service handles these keys itself, before the engine.
 - When the application ends the composition, the service resets the engine and removes the preedit from the document.
 
+The service takes no key, the 半角/全角 key included, where the application does not want text from an input method, so that what is typed there never reaches the engine, the server, or the personal dictionary.
+
+- There is no context, or the context has `GUID_COMPARTMENT_KEYBOARD_DISABLED` or `GUID_COMPARTMENT_EMPTYCONTEXT` set. The service reads both at every key.
+- The input scope of the context is a password or a PIN. Reading it needs an edit session, so the service reads it when a context or the thread gains focus and when it is activated, and remembers the one context that it found to be so. A scope that changes while the context keeps the focus goes unnoticed, and so does one whose session has not run before the first key.
+- The mode chip does not appear there. The tray indicator keeps showing the input mode, which comes back as it was elsewhere.
+
 Until the resident process exists, the service looks words up in a few built-in entries.
 
 #### Windows drawn by the frontend
