@@ -21,11 +21,12 @@ use windows::{
             ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
             ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo,
             ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession, ITfEditSession_Impl,
-            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange, ITfSource,
-            ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink,
-            ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr, TF_AE_NONE,
-            TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
-            TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
+            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItemButton,
+            ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx,
+            ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink,
+            ITfThreadFocusSink_Impl, ITfThreadMgr, TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
+            TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
+            TfLayoutCode,
         },
     },
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
@@ -33,7 +34,7 @@ use windows::{
 
 use crate::{
     candidate_window::CandidateWindow, candidates::Page, compartment::Compartment, dictionary, display_attribute,
-    drawing::Factories, guard, key, log, mode, thread_bound::ThreadBound,
+    drawing::Factories, guard, indicator::Indicator, key, log, mode, thread_bound::ThreadBound,
 };
 
 struct Activation {
@@ -43,6 +44,7 @@ struct Activation {
     focus_cookie: u32,
     open: Compartment,
     conversion: Compartment,
+    indicator: Option<ComObject<Indicator>>,
 }
 
 struct LayoutWatch {
@@ -116,7 +118,7 @@ impl TextService_Impl {
         Ok(cell.get_or_init(|| factories).clone())
     }
 
-    fn mode(&self) -> InputMode {
+    pub fn mode(&self) -> InputMode {
         self.state.get().engine.borrow().snapshot().mode
     }
 
@@ -125,7 +127,7 @@ impl TextService_Impl {
         unsafe { thread_manager.GetFocus().ok()?.GetTop().ok() }
     }
 
-    fn switch_mode(&self, mode: InputMode, context: Option<&ITfContext>) {
+    pub fn switch_mode(&self, mode: InputMode, context: Option<&ITfContext>) {
         let state = self.state.get();
         if self.mode() == mode {
             return;
@@ -151,6 +153,16 @@ impl TextService_Impl {
         if let Err(error) = self.publish_mode() {
             log(&format!("publishing the mode failed: {error}"));
         }
+        if let Ok(Some(indicator)) = self.activation(|activation| activation.indicator.clone()) {
+            indicator.refresh();
+        }
+    }
+
+    fn add_indicator(&self, thread_manager: &ITfThreadMgr) -> Result<ComObject<Indicator>> {
+        let indicator = ComObject::new(Indicator::new(self.to_object(), self.factories()?));
+        let item: ITfLangBarItemButton = indicator.to_interface();
+        unsafe { thread_manager.cast::<ITfLangBarItemMgr>()?.AddItem(&item) }?;
+        Ok(indicator)
     }
 
     fn publish_mode(&self) -> Result<()> {
@@ -358,6 +370,10 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let compartments: ITfCompartmentMgr = thread_manager.cast()?;
             let open = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &sink)?;
             let conversion = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &sink)?;
+            let indicator = self
+                .add_indicator(&thread_manager)
+                .inspect_err(|error| log(&format!("adding the tray indicator failed: {error}")))
+                .ok();
             *self.state.get().activation.borrow_mut() = Some(Activation {
                 thread_manager,
                 client_id,
@@ -365,6 +381,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 focus_cookie,
                 open,
                 conversion,
+                indicator,
             });
             self.adopt_compartments()
         })
@@ -380,6 +397,13 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let Some(activation) = state.activation.borrow_mut().take() else {
                 return Ok(());
             };
+            if let Some(indicator) = &activation.indicator {
+                indicator.detach();
+                let item: ITfLangBarItemButton = indicator.to_interface();
+                if let Ok(items) = activation.thread_manager.cast::<ITfLangBarItemMgr>() {
+                    let _ = unsafe { items.RemoveItem(&item) };
+                }
+            }
             let compartments = activation.open.unwatch().and(activation.conversion.unwatch());
             unsafe {
                 let source: ITfSource = activation.thread_manager.cast()?;

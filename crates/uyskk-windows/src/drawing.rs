@@ -10,7 +10,7 @@ use windows::{
                 ID2D1DCRenderTarget, ID2D1Factory,
             },
             DirectWrite::{
-                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
                 DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
                 IDWriteTextFormat, IDWriteTextLayout,
@@ -104,11 +104,15 @@ impl Factories {
     }
 
     pub(crate) fn text_format(&self, size: f32) -> Result<IDWriteTextFormat> {
+        self.weighted_text_format(size, DWRITE_FONT_WEIGHT_NORMAL)
+    }
+
+    fn weighted_text_format(&self, size: f32, weight: DWRITE_FONT_WEIGHT) -> Result<IDWriteTextFormat> {
         unsafe {
             let format = self.directwrite.CreateTextFormat(
                 FONT_FAMILY,
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
@@ -131,8 +135,14 @@ impl Factories {
         unsafe { self.directwrite.CreateTextLayout(&text, format, width, height) }
     }
 
-    pub(crate) fn centered(&self, text: &str, size: f32, extent: f32) -> Result<IDWriteTextLayout> {
-        let layout = self.layout(text, &self.text_format(size)?, extent, extent)?;
+    pub(crate) fn centered(
+        &self,
+        text: &str,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        extent: f32,
+    ) -> Result<IDWriteTextLayout> {
+        let layout = self.layout(text, &self.weighted_text_format(size, weight)?, extent, extent)?;
         unsafe { layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }?;
         Ok(layout)
     }

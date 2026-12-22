@@ -9,7 +9,7 @@ use windows::{
             Direct2D::{
                 Common::D2D_RECT_F, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1StrokeStyle,
             },
-            DirectWrite::IDWriteTextLayout,
+            DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, IDWriteTextLayout},
         },
     },
     core::Result,
@@ -84,7 +84,9 @@ impl ModeChip {
 
     pub fn show(&self, mode: InputMode, anchor: RECT) -> Result<()> {
         let glyph = Glyph {
-            layout: self.factories.centered(mode::glyph(mode), GLYPH_SIZE, SIZE)?,
+            layout: self
+                .factories
+                .centered(mode::glyph(mode), GLYPH_SIZE, DWRITE_FONT_WEIGHT_NORMAL, SIZE)?,
             filled: mode::consumes_keys(mode),
         };
         self.popup.show(Box::new(glyph), (SIZE, SIZE), Some(anchor))?;
