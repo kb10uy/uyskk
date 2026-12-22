@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+pub mod candidate_window;
 pub mod candidates;
 mod dictionary;
 mod display_attribute;
@@ -19,10 +20,13 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, HMODULE, S_FALSE},
+        Foundation::{
+            CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, HINSTANCE, HMODULE, S_FALSE,
+        },
         System::{
             Com::{IClassFactory, IClassFactory_Impl},
             Diagnostics::Debug::OutputDebugStringW,
+            LibraryLoader::GetModuleHandleW,
             SystemServices::DLL_PROCESS_ATTACH,
         },
     },
@@ -32,6 +36,15 @@ use windows::{
 use crate::text_service::TextService;
 
 static MODULE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+fn module() -> HINSTANCE {
+    let module = MODULE.load(Ordering::Relaxed);
+    if module.is_null() {
+        unsafe { GetModuleHandleW(None) }.map_or(HINSTANCE(module), Into::into)
+    } else {
+        HINSTANCE(module)
+    }
+}
 
 fn log(message: &str) {
     unsafe { OutputDebugStringW(&HSTRING::from(format!("uySKK: {message}\n"))) };
