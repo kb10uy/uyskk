@@ -79,6 +79,8 @@ The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese pro
 
 During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
 
+`crates/uyskk-windows/scripts/deploy.ps1` builds the DLL and stages it in `target/tsf-dev/`. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.
+
 The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
 
 Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build.
