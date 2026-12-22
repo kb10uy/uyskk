@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use uyskk_core::{
-    Config, Dictionary, DictionaryError, Engine, InputMode, LookupKey, MemoryDictionary, Preedit, ProcessResult,
+    Config, Conversion, Dictionary, DictionaryError, Engine, InputMode, LookupKey, MemoryDictionary, ProcessResult,
     parse_key_sequence,
 };
 
@@ -195,15 +195,12 @@ fn converts_without_okurigana() {
         (H, "N i h o n g o SPC RET", "", "日本語", H),
         (H, "K a n j i SPC", "▼漢字", "", H),
         (H, "K a n j i SPC SPC", "▼感じ", "", H),
-        (H, "K a n j i SPC SPC SPC SPC SPC", "▼幹事", "", H),
+        (H, "K a n j i SPC SPC SPC", "▼幹事", "", H),
         (H, "K a n j i SPC SPC x", "▼漢字", "", H),
         (H, "K a n j i SPC x", "▽かんじ", "", H),
         (H, "K a n j i SPC C-g", "▽かんじ", "", H),
         (H, "K a n j i SPC ESC SPC", "▼漢字", "", H),
         (H, "K a n j i SPC Left TAB", "▼漢字", "", H),
-        (H, "H o g e SPC", "▽ほげ", "", H),
-        (H, "K a n SPC", "▽かん", "", H),
-        (H, "N SPC", "▽ん", "", H),
         (H, "Z DEL SPC", "▽", "", H),
     ]);
 }
@@ -250,7 +247,6 @@ fn converts_with_okurigana() {
         (H, "M A C H I", "▼待ち", "", H),
         (H, "M a T i C-j", "", "待ち", H),
         (K, "M a C h i C-j", "", "待チ", K),
-        (H, "H o g e R u", "▽ほげる", "", H),
         (H, "K a K .", "▼書。", "", H),
         (H, "K a K 1", "▼書1", "", H),
     ]);
@@ -345,13 +341,16 @@ fn leaves_state_alone_for_unconsumed_keys() {
 #[test]
 fn exposes_structured_preedit_and_candidates() {
     let mut engine = engine();
-    assert_eq!(engine.snapshot().preedit, Preedit::Normal { pending: String::new() });
+    assert_eq!(
+        engine.snapshot().preedit.conversion,
+        Conversion::Normal { pending: String::new() }
+    );
 
     feed(&mut engine, "T u k a T t");
     let snapshot = engine.snapshot();
     assert_eq!(
-        snapshot.preedit,
-        Preedit::Composing {
+        snapshot.preedit.conversion,
+        Conversion::Composing {
             reading: "つか".to_owned(),
             okuri: Some("っ".to_owned()),
             pending: "t".to_owned(),
@@ -361,8 +360,8 @@ fn exposes_structured_preedit_and_candidates() {
 
     feed(&mut engine, "e");
     assert_eq!(
-        engine.snapshot().preedit,
-        Preedit::Selecting {
+        engine.snapshot().preedit.conversion,
+        Conversion::Selecting {
             candidate: "使".to_owned(),
             okuri: "って".to_owned(),
         }
@@ -381,7 +380,7 @@ fn exposes_structured_preedit_and_candidates() {
 
 #[test]
 fn reset_discards_uncommitted_input() {
-    for keys in ["k", "K a n", "O k u R", "K a n j i SPC"] {
+    for keys in ["k", "K a n", "O k u R", "K a n j i SPC", "H o g e SPC a K a"] {
         let mut engine = engine();
         engine.set_mode(K);
         feed(&mut engine, keys);
@@ -478,6 +477,151 @@ fn reports_lookup_errors() {
     assert_eq!(preedit(&engine), "▽に");
 }
 
+#[test]
+fn starts_registration_for_unknown_words_and_after_the_last_candidate() {
+    check(&[
+        (H, "H o g e SPC", "[登録:ほげ]", "", H),
+        (K, "H o g e SPC", "[登録:ほげ]", "", K),
+        (H, "K a n SPC", "[登録:かん]", "", H),
+        (H, "N SPC", "[登録:ん]", "", H),
+        (H, "H o g e R u", "[登録:ほげ*る]", "", H),
+        (H, "K a n j i SPC SPC SPC SPC", "[登録:かんじ]", "", H),
+        (H, "O k u R u SPC SPC", "[登録:おく*る]", "", H),
+        (H, "K a n j i SPC SPC SPC Down Right PageDown", "▼幹事", "", H),
+    ]);
+}
+
+#[test]
+fn composes_the_word_inside_a_registration() {
+    check(&[
+        (H, "H o g e SPC h o", "[登録:ほげ]ほ", "", H),
+        (H, "H o g e SPC h o g", "[登録:ほげ]ほg", "", H),
+        (H, "H o g e SPC K a n j i", "[登録:ほげ]▽かんじ", "", H),
+        (H, "H o g e SPC K a n j i SPC", "[登録:ほげ]▼漢字", "", H),
+        (H, "H o g e SPC K a n j i SPC C-j", "[登録:ほげ]漢字", "", H),
+        (H, "H o g e SPC K a n j i SPC RET", "[登録:ほげ]漢字", "", H),
+        (H, "H o g e SPC K a n j i SPC k a", "[登録:ほげ]漢字か", "", H),
+        (H, "H o g e SPC K a n j i C-g", "[登録:ほげ]", "", H),
+        (H, "H o g e SPC a SPC i", "[登録:ほげ]あ い", "", H),
+        (H, "H o g e SPC a i DEL", "[登録:ほげ]あ", "", H),
+        (H, "H o g e SPC a k DEL DEL DEL", "[登録:ほげ]", "", H),
+        (H, "H o g e SPC a C-j", "[登録:ほげ]あ", "", H),
+        (H, "H o g e SPC q a", "[登録:ほげ]ア", "", K),
+        (H, "H o g e SPC l R u s t SPC 1", "[登録:ほげ]Rust 1", "", D),
+        (H, "H o g e SPC l a b DEL", "[登録:ほげ]a", "", D),
+        (H, "H o g e SPC l a C-j i", "[登録:ほげ]aい", "", H),
+        (H, "H o g e SPC L a SPC DEL 1", "[登録:ほげ]ａ１", "", F),
+    ]);
+}
+
+#[test]
+fn commits_the_registered_word() {
+    check(&[
+        (H, "H o g e SPC K a n j i SPC RET RET", "", "漢字", H),
+        (H, "H o g e SPC K a n j i SPC k a RET", "", "漢字か", H),
+        (H, "H o g e SPC h o g e RET", "", "ほげ", H),
+        (H, "H o g e R u K a n j i SPC C-j RET", "", "漢字る", H),
+        (K, "H o g e R u K a n j i SPC C-j RET", "", "漢字ル", K),
+        (H, "K a n j i SPC SPC SPC SPC k a RET", "", "か", H),
+        (H, "H o g e SPC k a n RET", "[登録:ほげ]かん", "", H),
+        (H, "H o g e SPC k a n RET RET", "", "かん", H),
+        (H, "O k u R u SPC SPC o RET", "", "おる", H),
+        (H, "H o g e SPC q h o g e RET", "", "ホゲ", H),
+        (H, "H o g e SPC l R u s t RET", "", "Rust", H),
+        (H, "H o g e SPC L a RET", "", "ａ", H),
+        (K, "H o g e SPC C-q a RET", "", "ｱ", K),
+        (H, "H o g e SPC a RET a", "", "ああ", H),
+    ]);
+}
+
+#[test]
+fn leaves_a_registration_without_a_word() {
+    check(&[
+        (H, "H o g e SPC C-g", "▽ほげ", "", H),
+        (H, "H o g e SPC RET", "▽ほげ", "", H),
+        (H, "H o g e SPC a C-g", "▽ほげ", "", H),
+        (H, "H o g e SPC a DEL RET", "▽ほげ", "", H),
+        (H, "H o g e R u C-g", "▽ほげる", "", H),
+        (H, "H o g e SPC l C-g", "▽ほげ", "", H),
+        (H, "H o g e SPC q RET", "▽ほげ", "", H),
+        (H, "H o g e SPC C-g C-g", "", "", H),
+        (H, "K a n j i SPC SPC SPC SPC C-g", "▼幹事", "", H),
+        (H, "K a n j i SPC SPC SPC SPC RET x", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC SPC SPC a C-g C-j", "", "幹事", H),
+    ]);
+}
+
+#[test]
+fn nests_registrations() {
+    check(&[
+        (H, "H o g e SPC F u g a SPC", "[登録:ほげ][登録:ふが]", "", H),
+        (H, "H o g e SPC a F u g a SPC i", "[登録:ほげ]あ[登録:ふが]い", "", H),
+        (
+            H,
+            "H o g e SPC a F u g a SPC K a n j i SPC",
+            "[登録:ほげ]あ[登録:ふが]▼漢字",
+            "",
+            H,
+        ),
+        (
+            H,
+            "H o g e SPC a F u g a SPC K a n j i SPC C-j RET",
+            "[登録:ほげ]あ漢字",
+            "",
+            H,
+        ),
+        (
+            H,
+            "H o g e SPC a F u g a SPC K a n j i SPC C-j RET RET",
+            "",
+            "あ漢字",
+            H,
+        ),
+        (H, "H o g e SPC a F u g a SPC C-g", "[登録:ほげ]あ▽ふが", "", H),
+        (H, "H o g e SPC a F u g a SPC C-g C-g C-g", "▽ほげ", "", H),
+        (H, "H o g e SPC F u g a R u i RET", "[登録:ほげ]いる", "", H),
+    ]);
+}
+
+#[test]
+fn consumes_every_key_while_registering() {
+    let keys = "a RET SPC DEL C-g C-c Left TAB ESC A-x あ";
+    for prefix in [
+        "H o g e SPC",
+        "H o g e SPC a",
+        "H o g e SPC l",
+        "H o g e SPC L",
+        "H o g e SPC q",
+    ] {
+        let mut engine = engine();
+        feed(&mut engine, prefix);
+        assert_eq!(consumes(&engine, keys), [true; 11], "{prefix}");
+    }
+    let mut engine = engine();
+    assert_eq!(feed(&mut engine, "H o g e SPC l Left C-c TAB A-x あ a"), "");
+    assert_eq!(preedit(&engine), "[登録:ほげ]a");
+}
+
+#[test]
+fn exposes_the_registrations() {
+    let mut engine = engine();
+    feed(&mut engine, "H o g e R u a K a n j i SPC");
+    let preedit = engine.snapshot().preedit;
+    let expected = uyskk_core::Registering {
+        reading: "ほげ".to_owned(),
+        okuri: Some("る".to_owned()),
+        text: "あ".to_owned(),
+    };
+    assert_eq!(preedit.registrations, [expected]);
+    assert_eq!(
+        preedit.conversion,
+        Conversion::Selecting {
+            candidate: "漢字".to_owned(),
+            okuri: String::new(),
+        }
+    );
+}
+
 #[derive(Default)]
 struct Learning {
     learned: Mutex<Vec<String>>,
@@ -539,6 +683,39 @@ fn learns_nothing_without_a_commit_from_selection() {
         engine.reset();
         assert!(dictionary.learned.lock().unwrap().is_empty(), "{keys}");
     }
+}
+
+#[test]
+fn learns_the_registered_word_for_the_key_that_started_it() {
+    let rows: &[(&str, &[&str])] = &[
+        ("H o g e SPC h o g e RET", &["ほげ ほげ"]),
+        ("H o g e SPC K a n j i SPC SPC RET RET", &["かんじ 感じ", "ほげ 感じ"]),
+        ("H o g e R u a RET", &["ほげr[る] あ"]),
+        ("K a n j i SPC SPC SPC SPC l k RET", &["かんじ k"]),
+        ("H o g e SPC F u g a SPC a RET i RET", &["ふが あ", "ほげ あい"]),
+        ("H o g e SPC a C-g", &[]),
+        ("H o g e SPC RET", &[]),
+    ];
+    for &(keys, expected) in rows {
+        let dictionary = Arc::new(Learning::default());
+        let mut engine = engine_with(dictionary.clone());
+        feed(&mut engine, keys);
+        assert_eq!(*dictionary.learned.lock().unwrap(), expected, "{keys}");
+    }
+}
+
+#[test]
+fn commits_the_registered_word_even_when_learning_fails() {
+    let dictionary = Arc::new(Learning {
+        fails: true,
+        ..Default::default()
+    });
+    let mut engine = engine_with(dictionary);
+    feed(&mut engine, "H o g e SPC a");
+    let result = engine.process_key(&parse_key_sequence("RET").unwrap()[0]);
+    assert_eq!(result.committed, "あ");
+    assert_eq!(result.error, Some(DictionaryError::new("read-only")));
+    assert_eq!(preedit(&engine), "");
 }
 
 #[test]
@@ -630,7 +807,10 @@ fn pages_with_the_candidate_keys_once_the_list_is_shown() {
         ("SPC", "▼候12"),
         ("Down", "▼候13"),
         ("SPC", "▼候19"),
-        ("SPC", "▼候19"),
+        ("SPC", "[登録:こう]"),
+        ("C-g", "▼候19"),
+        ("Down Down PageDown Right", "▼候20"),
+        ("PageUp PageDown", "▼候19"),
         ("x", "▼候12"),
         ("x", "▼候5"),
         ("x", "▼候4"),

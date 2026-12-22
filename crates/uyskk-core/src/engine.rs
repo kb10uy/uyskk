@@ -35,7 +35,33 @@ pub struct ProcessResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Preedit {
+pub struct Registering {
+    pub reading: String,
+    pub okuri: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preedit {
+    pub registrations: Vec<Registering>,
+    pub conversion: Conversion,
+}
+
+impl fmt::Display for Preedit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for registering in &self.registrations {
+            write!(f, "[登録:{}", registering.reading)?;
+            if let Some(okuri) = &registering.okuri {
+                write!(f, "*{okuri}")?;
+            }
+            write!(f, "]{}", registering.text)?;
+        }
+        self.conversion.fmt(f)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conversion {
     Normal {
         pending: String,
     },
@@ -50,7 +76,7 @@ pub enum Preedit {
     },
 }
 
-impl fmt::Display for Preedit {
+impl fmt::Display for Conversion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Normal { pending } => f.write_str(pending),
@@ -157,6 +183,26 @@ enum State {
     Selecting(Selecting),
 }
 
+enum Origin {
+    Unknown(Composing),
+    Exhausted(Selecting),
+}
+
+impl Origin {
+    fn source(&self) -> &Composing {
+        match self {
+            Self::Unknown(composing) => composing,
+            Self::Exhausted(selecting) => &selecting.source,
+        }
+    }
+}
+
+struct Registration {
+    origin: Origin,
+    mode: InputMode,
+    text: String,
+}
+
 enum Command {
     Function(Function),
     Input { ch: char, point: bool },
@@ -175,6 +221,7 @@ pub struct Engine {
     mode: InputMode,
     state: State,
     pending: String,
+    registrations: Vec<Registration>,
 }
 
 impl Engine {
@@ -185,6 +232,7 @@ impl Engine {
             mode: InputMode::Hiragana,
             state: State::Normal,
             pending: String::new(),
+            registrations: Vec::new(),
         }
     }
 
@@ -194,6 +242,7 @@ impl Engine {
 
     pub fn process_key(&mut self, key: &KeyEvent) -> ProcessResult {
         let mut result = ProcessResult::default();
+        let depth = self.registrations.len();
         match self.dispatch(key) {
             Dispatch::PassThrough => {}
             Dispatch::Ignore => result.consumed = true,
@@ -206,19 +255,23 @@ impl Engine {
                 }
             }
         }
+        let depth = depth.min(self.registrations.len());
+        if let Some(registration) = depth.checked_sub(1).and_then(|outer| self.registrations.get_mut(outer)) {
+            registration.text.push_str(&mem::take(&mut result.committed));
+        }
         result
     }
 
     pub fn snapshot(&self) -> Snapshot<'_> {
-        let (preedit, candidates) = match &self.state {
+        let (conversion, candidates) = match &self.state {
             State::Normal => (
-                Preedit::Normal {
+                Conversion::Normal {
                     pending: self.pending.clone(),
                 },
                 None,
             ),
             State::Composing(composing) => (
-                Preedit::Composing {
+                Conversion::Composing {
                     reading: self.mode.kana(&composing.reading),
                     okuri: composing.okuri.as_ref().map(|okuri| self.mode.kana(&okuri.kana)),
                     pending: self.pending.clone(),
@@ -226,16 +279,27 @@ impl Engine {
                 None,
             ),
             State::Selecting(selecting) => (
-                Preedit::Selecting {
+                Conversion::Selecting {
                     candidate: selecting.candidates[selecting.index].text.clone(),
                     okuri: self.mode.kana(selecting.source.okuri_kana()),
                 },
                 Some(self.candidates(selecting)),
             ),
         };
+        let registrations = self.registrations.iter().map(|registration| {
+            let source = registration.origin.source();
+            Registering {
+                reading: source.reading.clone(),
+                okuri: source.okuri.as_ref().map(|okuri| okuri.kana.clone()),
+                text: registration.text.clone(),
+            }
+        });
         Snapshot {
             mode: self.mode,
-            preedit,
+            preedit: Preedit {
+                registrations: registrations.collect(),
+                conversion,
+            },
             candidates,
         }
     }
@@ -248,6 +312,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.state = State::Normal;
         self.pending.clear();
+        self.registrations.clear();
     }
 
     fn candidates<'a>(&'a self, selecting: &'a Selecting) -> Candidates<'a> {
@@ -260,28 +325,33 @@ impl Engine {
         }
     }
 
+    fn is_idle(&self) -> bool {
+        self.pending.is_empty() && matches!(self.state, State::Normal)
+    }
+
     fn is_composing(&self) -> bool {
-        !self.pending.is_empty() || !matches!(self.state, State::Normal)
+        !self.is_idle() || !self.registrations.is_empty()
     }
 
     fn dispatch(&self, key: &KeyEvent) -> Dispatch {
         let function = self.config.keymap.function(key);
         let text = key.text();
-        match self.mode {
-            InputMode::Direct if function == Some(Function::Commit) => {
-                return Dispatch::Run(Command::Function(Function::Commit));
-            }
-            InputMode::Direct => return Dispatch::PassThrough,
-            InputMode::FullwidthAscii => {
-                return match (function, text) {
-                    (Some(Function::Commit), _) => Dispatch::Run(Command::Function(Function::Commit)),
-                    (_, Some(ch)) if ch == ' ' || ch.is_ascii_graphic() => {
-                        Dispatch::Run(Command::Input { ch, point: false })
-                    }
-                    _ => Dispatch::PassThrough,
-                };
-            }
-            InputMode::Hiragana | InputMode::Katakana | InputMode::HalfwidthKatakana => {}
+        if matches!(self.mode, InputMode::Direct | InputMode::FullwidthAscii) {
+            let registering = !self.registrations.is_empty();
+            return match (function, text) {
+                (Some(Function::Commit), _) => Dispatch::Run(Command::Function(Function::Commit)),
+                (Some(function @ (Function::Enter | Function::Cancel | Function::Backspace)), _) if registering => {
+                    Dispatch::Run(Command::Function(function))
+                }
+                (_, Some(ch))
+                    if (registering || self.mode == InputMode::FullwidthAscii)
+                        && (ch == ' ' || ch.is_ascii_graphic()) =>
+                {
+                    Dispatch::Run(Command::Input { ch, point: false })
+                }
+                _ if registering => Dispatch::Ignore,
+                _ => Dispatch::PassThrough,
+            };
         }
 
         if let State::Selecting(selecting) = &self.state
@@ -340,6 +410,22 @@ impl Engine {
     }
 
     fn run(&mut self, function: Function, result: &mut ProcessResult) {
+        if self.is_idle()
+            && let Some(registration) = self.registrations.last_mut()
+        {
+            match function {
+                Function::Enter => return self.end_registration(result),
+                Function::Cancel => {
+                    registration.text.clear();
+                    return self.end_registration(result);
+                }
+                Function::Backspace => {
+                    registration.text.pop();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match function {
             Function::Commit if matches!(self.mode, InputMode::Direct | InputMode::FullwidthAscii) => {
                 self.mode = InputMode::Hiragana;
@@ -388,9 +474,10 @@ impl Engine {
     }
 
     fn input(&mut self, ch: char, point: bool, result: &mut ProcessResult) {
-        if self.mode == InputMode::FullwidthAscii {
-            result.committed.push(to_fullwidth_ascii(ch));
-            return;
+        match self.mode {
+            InputMode::FullwidthAscii => return result.committed.push(to_fullwidth_ascii(ch)),
+            InputMode::Direct => return result.committed.push(ch),
+            InputMode::Hiragana | InputMode::Katakana | InputMode::HalfwidthKatakana => {}
         }
         if matches!(self.state, State::Selecting(_)) {
             self.commit(self.mode, result);
@@ -512,11 +599,47 @@ impl Engine {
                     self.convert(result);
                 }
             }
-        } else if self.on_page() {
-            self.turn_page(true);
         } else {
-            self.step(true);
+            let moved = if self.on_page() {
+                self.turn_page(true)
+            } else {
+                self.step(true)
+            };
+            if !moved && let State::Selecting(selecting) = mem::replace(&mut self.state, State::Normal) {
+                self.register(Origin::Exhausted(selecting));
+            }
         }
+    }
+
+    fn register(&mut self, origin: Origin) {
+        self.pending.clear();
+        self.state = State::Normal;
+        self.registrations.push(Registration {
+            origin,
+            mode: self.mode,
+            text: String::new(),
+        });
+    }
+
+    fn end_registration(&mut self, result: &mut ProcessResult) {
+        let Some(registration) = self.registrations.pop() else {
+            return;
+        };
+        self.mode = registration.mode;
+        if registration.text.is_empty() {
+            self.state = match registration.origin {
+                Origin::Unknown(composing) => State::Composing(composing.unmarked()),
+                Origin::Exhausted(selecting) => State::Selecting(selecting),
+            };
+            return;
+        }
+        let source = registration.origin.source();
+        let candidate = Candidate::new(registration.text);
+        if let Err(error) = self.dictionary.learn(&source.key(), &candidate) {
+            result.error = Some(error);
+        }
+        result.committed.push_str(&candidate.text);
+        result.committed.push_str(&self.mode.kana(source.okuri_kana()));
     }
 
     fn previous_candidate(&mut self) {
@@ -569,18 +692,19 @@ impl Engine {
         let State::Composing(composing) = mem::replace(&mut self.state, State::Normal) else {
             return;
         };
-        let candidates = self.dictionary.lookup(&composing.key()).unwrap_or_else(|error| {
-            result.error = Some(error);
-            Vec::new()
-        });
-        self.state = if candidates.is_empty() {
-            State::Composing(composing.unmarked())
-        } else {
-            State::Selecting(Selecting {
-                source: composing,
-                candidates,
-                index: 0,
-            })
-        };
+        match self.dictionary.lookup(&composing.key()) {
+            Ok(candidates) if candidates.is_empty() => self.register(Origin::Unknown(composing)),
+            Ok(candidates) => {
+                self.state = State::Selecting(Selecting {
+                    source: composing,
+                    candidates,
+                    index: 0,
+                });
+            }
+            Err(error) => {
+                result.error = Some(error);
+                self.state = State::Composing(composing.unmarked());
+            }
+        }
     }
 }

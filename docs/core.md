@@ -66,10 +66,11 @@ A command is either a keymap function or a text input. The state machine receive
 
 ### Consumption rules
 
-"Composing" below means that there is pending romaji or the conversion state is not normal.
+"Composing" below means that there is pending romaji, the conversion state is not normal, or a word is being registered.
 
 | Input mode | Consumed |
 | --- | --- |
+| Any, registering | Every key. Keys without a meaning are ignored |
 | Direct | Only keys bound to `Commit`, which switches to hiragana |
 | Full-width ASCII | Printable ASCII characters, Space, and keys bound to `Commit` |
 | Kana modes, composing | Every key. Keys without a meaning are ignored |
@@ -115,6 +116,7 @@ The input mode and the conversion state are independent.
 
 - Input modes: hiragana, katakana, half-width katakana, full-width ASCII, direct.
 - Conversion states: normal, composing a reading (▽), selecting a candidate (▼).
+- Registrations: a stack of suspended conversions, each waiting for the word that is being typed for it.
 
 The reading is always stored in hiragana and rendered in the kana of the current input mode. Dictionary keys are therefore always hiragana.
 
@@ -126,7 +128,7 @@ Text input goes through the romaji converter and the result is committed. A conv
 
 - Text input extends the reading. Characters with no romaji rule are appended as they are.
 - A conversion point after a non-empty reading starts the okurigana.
-- `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates it stays ▽. It does nothing while the reading is empty or an okurigana is unfinished.
+- `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates a registration starts. If the lookup fails the state stays ▽. It does nothing while the reading is empty or an okurigana is unfinished.
 - `Commit` and `Enter` commit the reading as kana.
 - `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch.
@@ -147,13 +149,13 @@ The okurigana consonant comes from the okurigana kana, not from the keys typed, 
 - A `っ` followed by another kana takes the consonant of that kana.
 - If that character is not a hiragana from `ぁ` to `ん`, the consonant is the key typed at the conversion point. `K a K .` looks up `か` with consonant `k` and okurigana `。`.
 
-If the lookup finds nothing, the okurigana joins the reading and the state stays ▽.
+If the lookup finds nothing, a registration starts for the reading and its okurigana. If the lookup fails, the okurigana joins the reading and the state stays ▽.
 
 Lookup happens with the okurigana typed at that moment. Kana typed later is ordinary input and never changes the candidates.
 
 ### Selecting (▼)
 
-- `NextCandidate` moves forward and stops at the last candidate. Once a page of the candidate list is shown, it acts as `NextPage`, as in DDSKK.
+- `NextCandidate` moves forward. Once a page of the candidate list is shown, it acts as `NextPage`, as in DDSKK. After the last candidate or the last page it starts a registration.
 - `PreviousCandidate` moves back. At the first candidate it returns to ▽. On a page it acts as `PreviousPage`, and returns to ▽ if no candidate comes before the list.
 - `NextRow` and `PreviousRow` move by one candidate, on a page or before the list, and stop at the first and the last candidate.
 - `NextPage` moves to the first candidate of the next page, or of the first page while no page is shown. It stops at the last page.
@@ -165,6 +167,17 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `Backspace` commits the candidate without its last character.
 - A mode change commits the candidate and switches.
 - Text input commits the candidate and is then handled as in the normal state.
+
+### Registering
+
+A registration suspends the conversion that had no candidate to offer and starts a normal state inside it. The word is typed there with everything the engine can do, including conversions and further registrations. Text that would be committed joins the word instead of going to the application.
+
+- The preedit shows each registration as `[登録:reading]` followed by its word, the outermost first, and then the conversion in progress. An okurigana follows the reading after `*`.
+- While nothing is being composed, `Enter` registers the word: the dictionary learns it for the key of the suspended conversion, and the word is committed with the okurigana, to the registration outside or to the application.
+- `Enter` with an empty word and `Cancel` end the registration without a word. An unknown reading returns to ▽ with its okurigana joined, and a candidate list returns to ▼ where it was.
+- `Backspace` removes the last character of the word.
+- The input mode can change inside. Direct mode takes printable ASCII characters and Space as text there, and the keys above keep working. The input mode from before the registration returns when it ends.
+- A reset drops every registration.
 
 ## Romaji conversion
 
@@ -241,7 +254,7 @@ Default behavior follows DDSKK's defaults, with these exceptions.
 Tests feed key sequences to the engine without a frontend.
 
 - Table rows give the starting input mode, the key sequence, the expected preedit, the expected committed text, and the final input mode.
-- The preedit is rendered as one string: `▽` and `▼` mark the state, `*` marks the start of okurigana in ▽, and pending romaji follows.
+- The preedit is rendered as one string: `▽` and `▼` mark the state, `*` marks the start of okurigana in ▽, and pending romaji follows. Registrations come first, as `[登録:reading]` and the word.
 - Step tables check the preedit and the committed text after every key.
 - A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
 
@@ -257,11 +270,10 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, candidate movement and selection by label, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |
-| Dictionary registration | The conversion state and pending romaji become one frame of a stack |
 | Completion and narrowing | Sub-states of ▽, with a completion list in the snapshot |
 | Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
 | Paste and reconversion | Commands that carry text |
