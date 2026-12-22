@@ -15,6 +15,7 @@ pub mod mode;
 pub mod placement;
 mod popup;
 mod register;
+mod server;
 mod text_service;
 mod thread_bound;
 

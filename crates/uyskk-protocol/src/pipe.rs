@@ -9,8 +9,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE,
-            HLOCAL, LocalFree, WAIT_TIMEOUT, WIN32_ERROR,
+            ERROR_FILE_NOT_FOUND, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+            ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT, WIN32_ERROR,
         },
         Security::{
             Authorization::{
@@ -178,6 +178,10 @@ impl Listener {
         let next = Self::instance(&self.name, &self.security, false)?;
         Ok(File::from(mem::replace(&mut self.pending, next)))
     }
+}
+
+pub fn exists(name: &str) -> bool {
+    unsafe { WaitNamedPipeW(&HSTRING::from(name), 1).as_bool() || GetLastError() != ERROR_FILE_NOT_FOUND }
 }
 
 pub struct Client {
@@ -413,6 +417,16 @@ mod tests {
         let _listener = Listener::bind(&name).unwrap();
         let error = Listener::bind(&name).err().unwrap();
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_name_exists_while_it_has_a_listener() {
+        let name = unique_name();
+        assert!(!exists(&name));
+        let listener = Listener::bind(&name).unwrap();
+        assert!(exists(&name));
+        drop(listener);
+        assert!(!exists(&name));
     }
 
     #[test]

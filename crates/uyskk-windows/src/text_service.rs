@@ -36,7 +36,7 @@ use windows::{
 use crate::{
     candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, compartment::Compartment,
     dictionary::ServerDictionary, display_attribute, drawing::Factories, guard, indicator::Indicator, key, log, mode,
-    thread_bound::ThreadBound,
+    server, thread_bound::ThreadBound,
 };
 
 const SHOW_CHIP_ON_FOCUS: bool = true;
@@ -414,6 +414,7 @@ fn text_extent(cookie: u32, context: &ITfContext, composition: &ITfComposition) 
 impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Activate(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32) -> Result<()> {
         guard(|| {
+            server::ensure_running();
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
@@ -535,6 +536,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if let Some(error) = &result.error {
                 log(&format!("lookup failed: {error}"));
+                server::ensure_running();
             }
             if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {
                 log(&format!("update failed: {error}"));

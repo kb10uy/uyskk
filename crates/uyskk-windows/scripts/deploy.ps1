@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
 $stage = Join-Path $root 'target\tsf-dev'
 $dll = Join-Path $stage 'uyskk_windows.dll'
+$server = Join-Path $stage 'uyskk-server.exe'
 $applicationPackages = '*S-1-15-2-1'
 
 function Invoke-Regsvr32([string[]]$Options) {
@@ -35,7 +36,7 @@ if ($Register) {
     return
 }
 
-cargo build --package uyskk-windows
+cargo build --package uyskk-windows --package uyskk-server
 if ($LASTEXITCODE -ne 0) {
     throw 'The build failed.'
 }
@@ -52,3 +53,9 @@ if (Test-Path $dll) {
     Rename-Item $dll "uyskk_windows.$(Get-Date -Format yyyyMMddHHmmssfff).old"
 }
 Copy-Item (Join-Path $root 'target\debug\uyskk_windows.dll') $dll
+
+Get-Process uyskk-server -ErrorAction SilentlyContinue | Where-Object Path -eq $server | ForEach-Object {
+    Stop-Process -InputObject $_ -Force
+    $_.WaitForExit()
+}
+Copy-Item (Join-Path $root 'target\debug\uyskk-server.exe') $server

@@ -82,6 +82,7 @@ The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user
 - The user has full access. AppContainer processes may read and write data but not create instances of the pipe. A low integrity label lets low integrity processes write.
 - The server asks for the first instance of the name and exits if the name is taken, which also keeps it to one per user.
 - A client checks that the pipe is owned by its own user before it sends anything, because the readings it sends are what the user types. It cannot check the image of the server process, since an AppContainer process may not open it.
+- A low integrity process of the same user that is not in an AppContainer can still create an instance of the pipe, because the label that lets it write also lets it use the access of the user.
 - Development builds use a different pipe name, so they do not talk to an installed server.
 
 Messages are frames of a four-byte length and a body. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
@@ -96,7 +97,9 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 - On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
 - For now a failure is only logged. A notice to the user comes later.
 
-The DLL starts the server when the service is activated and the pipe does not exist, at most once every few seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An installer will also start the server at logon, which covers sandboxed applications opened first.
+The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installer will also start the server at logon, which covers sandboxed applications opened first.
+
+The server binds the pipe before it loads the dictionaries, so a second server exits at once. Lookups that arrive while it loads time out. It reports a malformed `config.toml` and unreadable dictionaries on standard error and serves what it could load. It reads the configuration only when it starts.
 
 The server has no request to stop it, since any client could send one. The deploy script stops the process. Stopping will need care once the server writes a personal dictionary.
 
@@ -108,7 +111,7 @@ The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese pro
 
 During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
 
-`crates/uyskk-windows/scripts/deploy.ps1` builds the DLL and stages it in `target/tsf-dev/`. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.
+`crates/uyskk-windows/scripts/deploy.ps1` builds the DLL and the dictionary server and stages them in `target/tsf-dev/`, stopping the staged server if it runs. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.
 
 The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
 
