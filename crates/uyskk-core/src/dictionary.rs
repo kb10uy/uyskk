@@ -1,4 +1,4 @@
-use std::{collections::HashMap, error::Error, fmt};
+use std::{collections::HashMap, error::Error, fmt, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Okuri<'a> {
@@ -28,11 +28,11 @@ impl Candidate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LookupError {
+pub struct DictionaryError {
     message: String,
 }
 
-impl LookupError {
+impl DictionaryError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -40,16 +40,30 @@ impl LookupError {
     }
 }
 
-impl fmt::Display for LookupError {
+impl fmt::Display for DictionaryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
 }
 
-impl Error for LookupError {}
+impl Error for DictionaryError {}
 
 pub trait Dictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError>;
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError>;
+
+    fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
+        Ok(())
+    }
+}
+
+impl<T: Dictionary + ?Sized> Dictionary for Arc<T> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        (**self).lookup(key)
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        (**self).learn(key, candidate)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,7 +83,7 @@ impl MemoryDictionary {
 }
 
 impl Dictionary for MemoryDictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
         let mut entry = key.stem.to_owned();
         entry.extend(key.okuri.map(|okuri| okuri.consonant));
         Ok(self.entries.get(&entry).cloned().unwrap_or_default())

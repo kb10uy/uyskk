@@ -2,7 +2,7 @@ use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crate::{
     config::Config,
-    dictionary::{Candidate, Dictionary, LookupError, LookupKey, Okuri},
+    dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, Okuri},
     kana::{okuri_consonant, to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
     key::{Key, KeyEvent},
     keymap::Function,
@@ -31,7 +31,7 @@ impl InputMode {
 pub struct ProcessResult {
     pub consumed: bool,
     pub committed: String,
-    pub error: Option<LookupError>,
+    pub error: Option<DictionaryError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

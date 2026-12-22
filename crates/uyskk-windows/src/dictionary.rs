@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use uyskk_core::{Candidate, Dictionary, LookupError, LookupKey};
+use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_protocol::{
     Request, Response,
     pipe::{self, Client},
@@ -14,7 +14,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct ServerDictionary {
-    name: Result<String, LookupError>,
+    name: Result<String, DictionaryError>,
     client: Mutex<Option<Client>>,
 }
 
@@ -37,8 +37,8 @@ impl Default for ServerDictionary {
     }
 }
 
-fn failure(error: io::Error) -> LookupError {
-    LookupError::new(format!("dictionary server: {error}"))
+fn failure(error: io::Error) -> DictionaryError {
+    DictionaryError::new(format!("dictionary server: {error}"))
 }
 
 fn ask(name: &str, client: &mut Option<Client>, request: &Request) -> io::Result<Response> {
@@ -50,7 +50,7 @@ fn ask(name: &str, client: &mut Option<Client>, request: &Request) -> io::Result
 }
 
 impl Dictionary for ServerDictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
         let name = self.name.as_ref().map_err(Clone::clone)?;
         let request = Request::Lookup(key.into());
         let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
@@ -62,10 +62,10 @@ impl Dictionary for ServerDictionary {
         }
         match answer {
             Ok(Response::Candidates(candidates)) => Ok(candidates),
-            Ok(Response::Error(message)) => Err(LookupError::new(message)),
+            Ok(Response::Error(message)) => Err(DictionaryError::new(message)),
             Ok(Response::Hello { .. }) => {
                 *client = None;
-                Err(LookupError::new("dictionary server: unexpected response"))
+                Err(DictionaryError::new("dictionary server: unexpected response"))
             }
             Err(error) => {
                 *client = None;
@@ -118,7 +118,7 @@ mod tests {
         })
     }
 
-    fn lookup(dictionary: &ServerDictionary, stem: &str) -> Result<Vec<Candidate>, LookupError> {
+    fn lookup(dictionary: &ServerDictionary, stem: &str) -> Result<Vec<Candidate>, DictionaryError> {
         dictionary.lookup(&LookupKey { stem, okuri: None })
     }
 
@@ -140,8 +140,8 @@ mod tests {
         let name = unique_name();
         let server = serve(&name, &[2], |stem| Response::Error(format!("no {stem}")));
         let dictionary = ServerDictionary::named(Ok(name));
-        assert_eq!(lookup(&dictionary, "a"), Err(LookupError::new("no a")));
-        assert_eq!(lookup(&dictionary, "b"), Err(LookupError::new("no b")));
+        assert_eq!(lookup(&dictionary, "a"), Err(DictionaryError::new("no a")));
+        assert_eq!(lookup(&dictionary, "b"), Err(DictionaryError::new("no b")));
         server.join().unwrap();
     }
 
@@ -160,6 +160,6 @@ mod tests {
     fn fails_without_a_pipe_name() {
         let dictionary = ServerDictionary::named(Err(io::Error::other("no token")));
         let error = lookup(&dictionary, "a").unwrap_err();
-        assert_eq!(error, LookupError::new("dictionary server: no token"));
+        assert_eq!(error, DictionaryError::new("dictionary server: no token"));
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use uyskk_core::{
-    Config, Dictionary, Engine, InputMode, LookupError, LookupKey, MemoryDictionary, Preedit, ProcessResult,
+    Config, Dictionary, DictionaryError, Engine, InputMode, LookupKey, MemoryDictionary, Preedit, ProcessResult,
     parse_key_sequence,
 };
 
@@ -408,7 +408,7 @@ struct Recording {
 }
 
 impl Dictionary for Recording {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, LookupError> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, DictionaryError> {
         let okuri = key.okuri.map(|okuri| (okuri.consonant, okuri.kana.to_owned()));
         self.keys.lock().unwrap().push((key.stem.to_owned(), okuri));
         Ok(Vec::new())
@@ -457,8 +457,8 @@ fn builds_lookup_keys() {
 struct Failing;
 
 impl Dictionary for Failing {
-    fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, LookupError> {
-        Err(LookupError::new("unavailable"))
+    fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, DictionaryError> {
+        Err(DictionaryError::new("unavailable"))
     }
 }
 
@@ -472,7 +472,7 @@ fn reports_lookup_errors() {
         ProcessResult {
             consumed: true,
             committed: String::new(),
-            error: Some(LookupError::new("unavailable")),
+            error: Some(DictionaryError::new("unavailable")),
         }
     );
     assert_eq!(preedit(&engine), "▽に");

@@ -183,7 +183,11 @@ Katakana and half-width katakana are derived from the hiragana output. `vu` outp
 
 ```rust
 pub trait Dictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError>;
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError>;
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        Ok(())
+    }
 }
 
 pub struct LookupKey<'a> {
@@ -200,6 +204,7 @@ pub struct Okuri<'a> {
 - `uyskk-core` owns the trait. Dictionary crates implement it.
 - The call is synchronous and returns owned candidates, so an implementation may sit behind another process.
 - An empty list means the word is unknown. An error means the lookup failed. Dictionary registration will start only for the former.
+- `learn` tells the dictionary that the user chose a candidate for a key. A dictionary that cannot learn ignores it, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
 - `MemoryDictionary` is a small implementation for tests and tools. Its keys are SKK style: the stem followed by the okurigana consonant.
 

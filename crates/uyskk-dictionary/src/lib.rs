@@ -5,7 +5,7 @@ mod parse;
 use std::{collections::HashMap, fs, io, path::Path};
 
 use parse::Entry;
-use uyskk_core::{Candidate, Dictionary, LookupError, LookupKey};
+use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 
 #[derive(Default)]
 pub struct SkkDictionary {
@@ -40,7 +40,7 @@ impl SkkDictionary {
 }
 
 impl Dictionary for SkkDictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
         let mut name = key.stem.to_owned();
         name.extend(key.okuri.map(|okuri| okuri.consonant));
         let Some(entry) = self.entries.get(&name) else {
@@ -80,7 +80,7 @@ impl DictionaryStack {
 }
 
 impl Dictionary for DictionaryStack {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
         let mut candidates = Vec::new();
         for dictionary in self.dictionaries.iter().rev() {
             candidates.extend(dictionary.lookup(key)?);

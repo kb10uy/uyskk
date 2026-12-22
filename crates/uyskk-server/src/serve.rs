@@ -20,7 +20,7 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dic
 mod tests {
     use std::io::ErrorKind;
 
-    use uyskk_core::{Candidate, LookupError, LookupKey, MemoryDictionary};
+    use uyskk_core::{Candidate, DictionaryError, LookupKey, MemoryDictionary};
     use uyskk_protocol::{Lookup, OkuriText};
 
     use super::*;
@@ -28,8 +28,8 @@ mod tests {
     struct Failing;
 
     impl Dictionary for Failing {
-        fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
-            Err(LookupError::new("out of order"))
+        fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+            Err(DictionaryError::new("out of order"))
         }
     }
 
