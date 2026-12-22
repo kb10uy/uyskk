@@ -3,36 +3,57 @@ use std::{cell::RefCell, mem::ManuallyDrop, ptr, slice, sync::Arc};
 use uyskk_core::{Config, Engine, InputMode};
 use windows::{
     Win32::{
-        Foundation::{E_UNEXPECTED, LPARAM, WPARAM},
+        Foundation::{E_UNEXPECTED, LPARAM, RECT, WPARAM},
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             Variant::VARIANT,
         },
         UI::TextServices::{
             CLSID_TF_CategoryMgr, GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfComposition,
-            ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfDisplayAttributeInfo,
-            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession, ITfEditSession_Impl,
-            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange,
-            ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfThreadMgr,
-            TF_AE_NONE, TF_ANCHOR_END, TF_ES_ASYNCDONTCARE, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION,
-            TF_SELECTIONSTYLE,
+            ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView,
+            ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession,
+            ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr,
+            ITfRange, ITfSource, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
+            ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
+            TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
+            TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
         },
     },
-    core::{BOOL, ComObject, Error, GUID, IUnknownImpl, Interface, Ref, Result, implement},
+    core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
 };
 
-use crate::{dictionary, display_attribute, guard, key, log, thread_bound::ThreadBound};
+use crate::{
+    candidate_window::CandidateWindow, candidates::Page, dictionary, display_attribute, guard, key, log,
+    thread_bound::ThreadBound,
+};
 
 struct Activation {
     thread_manager: ITfThreadMgr,
     client_id: u32,
     input_attribute: u32,
+    focus_cookie: u32,
+}
+
+struct LayoutWatch {
+    context: ITfContext,
+    cookie: u32,
 }
 
 struct State {
     activation: RefCell<Option<Activation>>,
     engine: RefCell<Engine>,
     composition: RefCell<Option<ITfComposition>>,
+    candidates: RefCell<Option<CandidateWindow>>,
+    layout_watch: RefCell<Option<LayoutWatch>>,
+}
+
+enum Edit {
+    Update {
+        committed: Vec<u16>,
+        preedit: Vec<u16>,
+        page: Option<Page>,
+    },
+    Reposition,
 }
 
 #[implement(
@@ -40,6 +61,8 @@ struct State {
     ITfKeyEventSink,
     ITfCompositionSink,
     ITfDisplayAttributeProvider,
+    ITfTextLayoutSink,
+    ITfThreadFocusSink,
     Agile = false
 )]
 pub struct TextService {
@@ -55,6 +78,8 @@ impl TextService {
                 activation: RefCell::new(None),
                 engine: RefCell::new(engine),
                 composition: RefCell::new(None),
+                candidates: RefCell::new(None),
+                layout_watch: RefCell::new(None),
             }),
         }
     }
@@ -66,19 +91,25 @@ impl TextService_Impl {
         activation.as_ref().map(read).ok_or(Error::from(E_UNEXPECTED))
     }
 
-    fn request_update(&self, context: &ITfContext, committed: &str, preedit: &str) -> Result<()> {
+    fn request(&self, context: &ITfContext, edit: Edit, access: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
         let client_id = self.activation(|activation| activation.client_id)?;
-        let session: ITfEditSession = Update {
+        let session: ITfEditSession = Session {
             service: self.to_object(),
             context: ThreadBound::new(context.clone()),
-            committed: committed.encode_utf16().collect(),
-            preedit: preedit.encode_utf16().collect(),
+            edit,
         }
         .into();
-        unsafe { context.RequestEditSession(client_id, &session, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE) }?.ok()
+        unsafe { context.RequestEditSession(client_id, &session, TF_ES_ASYNCDONTCARE | access) }?.ok()
     }
 
-    fn apply(&self, cookie: u32, context: &ITfContext, committed: &[u16], preedit: &[u16]) -> Result<()> {
+    fn update(
+        &self,
+        cookie: u32,
+        context: &ITfContext,
+        committed: &[u16],
+        preedit: &[u16],
+        page: Option<&Page>,
+    ) -> Result<()> {
         let state = self.state.get();
         let input_attribute = self.activation(|activation| activation.input_attribute)?;
         let existing = state.composition.borrow().clone();
@@ -109,6 +140,14 @@ impl TextService_Impl {
                 composition.EndComposition(cookie)?;
             }
         }
+        match page {
+            Some(page) if !preedit.is_empty() => {
+                if let Err(error) = self.show_candidates(cookie, context, &composition, page) {
+                    log(&format!("showing candidates failed: {error}"));
+                }
+            }
+            _ => self.hide_candidates(),
+        }
         Ok(())
     }
 
@@ -125,6 +164,69 @@ impl TextService_Impl {
         *self.state.get().composition.borrow_mut() = Some(composition.clone());
         Ok(composition)
     }
+
+    fn show_candidates(
+        &self,
+        cookie: u32,
+        context: &ITfContext,
+        composition: &ITfComposition,
+        page: &Page,
+    ) -> Result<()> {
+        let state = self.state.get();
+        let anchor = text_extent(cookie, context, composition).ok();
+        if state.candidates.borrow().is_none() {
+            let window = CandidateWindow::new()?;
+            *state.candidates.borrow_mut() = Some(window);
+        }
+        if let Some(window) = state.candidates.borrow().as_ref() {
+            window.show(page.clone(), anchor)?;
+        }
+        self.watch_layout(context)
+    }
+
+    fn watch_layout(&self, context: &ITfContext) -> Result<()> {
+        let state = self.state.get();
+        let watched = state.layout_watch.borrow().as_ref().map(|watch| watch.context.clone());
+        if watched.as_ref() == Some(context) {
+            return Ok(());
+        }
+        self.unwatch_layout();
+        let sink: IUnknown = self.to_interface();
+        let cookie = unsafe { context.cast::<ITfSource>()?.AdviseSink(&ITfTextLayoutSink::IID, &sink) }?;
+        *state.layout_watch.borrow_mut() = Some(LayoutWatch {
+            context: context.clone(),
+            cookie,
+        });
+        Ok(())
+    }
+
+    fn unwatch_layout(&self) {
+        let Some(watch) = self.state.get().layout_watch.borrow_mut().take() else {
+            return;
+        };
+        if let Ok(source) = watch.context.cast::<ITfSource>() {
+            let _ = unsafe { source.UnadviseSink(watch.cookie) };
+        }
+    }
+
+    fn hide_candidates(&self) {
+        if let Some(window) = self.state.get().candidates.borrow().as_ref() {
+            window.hide();
+        }
+        self.unwatch_layout();
+    }
+
+    fn reposition_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
+        let state = self.state.get();
+        let Some(composition) = state.composition.borrow().clone() else {
+            return Ok(());
+        };
+        let anchor = text_extent(cookie, context, &composition)?;
+        match state.candidates.borrow().as_ref() {
+            Some(window) => window.reposition(anchor),
+            None => Ok(()),
+        }
+    }
 }
 
 fn select(context: &ITfContext, cookie: u32, range: ITfRange) -> Result<()> {
@@ -140,21 +242,40 @@ fn select(context: &ITfContext, cookie: u32, range: ITfRange) -> Result<()> {
     result
 }
 
+fn text_extent(cookie: u32, context: &ITfContext, composition: &ITfComposition) -> Result<RECT> {
+    let mut extent = RECT::default();
+    let mut clipped = BOOL::default();
+    unsafe {
+        let range = composition.GetRange()?;
+        context
+            .GetActiveView()?
+            .GetTextExt(cookie, &range, &mut extent, &mut clipped)?;
+    }
+    Ok(extent)
+}
+
 impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Activate(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32) -> Result<()> {
         guard(|| {
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
-            let sink: ITfKeyEventSink = self.to_interface();
-            let input_attribute = unsafe {
+            let key_sink: ITfKeyEventSink = self.to_interface();
+            let focus_sink: IUnknown = self.to_interface();
+            let (input_attribute, focus_cookie) = unsafe {
                 let categories: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
-                categories.RegisterGUID(&display_attribute::INPUT)?
+                let input_attribute = categories.RegisterGUID(&display_attribute::INPUT)?;
+                keystrokes.AdviseKeyEventSink(client_id, &key_sink, true)?;
+                let source: ITfSource = thread_manager.cast()?;
+                (
+                    input_attribute,
+                    source.AdviseSink(&ITfThreadFocusSink::IID, &focus_sink)?,
+                )
             };
-            unsafe { keystrokes.AdviseKeyEventSink(client_id, &sink, true) }?;
             *self.state.get().activation.borrow_mut() = Some(Activation {
                 thread_manager,
                 client_id,
                 input_attribute,
+                focus_cookie,
             });
             Ok(())
         })
@@ -163,13 +284,19 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Deactivate(&self) -> Result<()> {
         guard(|| {
             let state = self.state.get();
+            self.hide_candidates();
+            state.candidates.borrow_mut().take();
             state.engine.borrow_mut().reset();
             state.composition.borrow_mut().take();
             let Some(activation) = state.activation.borrow_mut().take() else {
                 return Ok(());
             };
-            let keystrokes: ITfKeystrokeMgr = activation.thread_manager.cast()?;
-            unsafe { keystrokes.UnadviseKeyEventSink(activation.client_id) }
+            unsafe {
+                let source: ITfSource = activation.thread_manager.cast()?;
+                let focus = source.UnadviseSink(activation.focus_cookie);
+                let keystrokes: ITfKeystrokeMgr = activation.thread_manager.cast()?;
+                keystrokes.UnadviseKeyEventSink(activation.client_id).and(focus)
+            }
         })
     }
 }
@@ -204,7 +331,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             let mut engine = self.state.get().engine.borrow_mut();
             let result = engine.process_key(&key);
-            let preedit = engine.snapshot().preedit.to_string();
+            let snapshot = engine.snapshot();
+            let edit = Edit::Update {
+                committed: result.committed.encode_utf16().collect(),
+                preedit: snapshot.preedit.to_string().encode_utf16().collect(),
+                page: snapshot.candidates.as_ref().and_then(Page::new),
+            };
             drop(engine);
             if !result.consumed {
                 return Ok(false.into());
@@ -212,7 +344,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if let Some(error) = &result.error {
                 log(&format!("lookup failed: {error}"));
             }
-            if let Err(error) = self.request_update(context.ok()?, &result.committed, &preedit) {
+            if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {
                 log(&format!("update failed: {error}"));
             }
             Ok(true.into())
@@ -245,26 +377,52 @@ impl ITfCompositionSink_Impl for TextService_Impl {
             if state.composition.borrow_mut().take().is_none() {
                 return Ok(());
             }
+            self.hide_candidates();
             state.engine.borrow_mut().reset();
             unsafe { composition.ok()?.GetRange()?.SetText(cookie, 0, &[]) }
         })
     }
 }
 
-#[implement(ITfEditSession, Agile = false)]
-struct Update {
-    service: ComObject<TextService>,
-    context: ThreadBound<ITfContext>,
-    committed: Vec<u16>,
-    preedit: Vec<u16>,
+impl ITfTextLayoutSink_Impl for TextService_Impl {
+    fn OnLayoutChange(&self, context: Ref<ITfContext>, _code: TfLayoutCode, _view: Ref<ITfContextView>) -> Result<()> {
+        guard(|| self.request(context.ok()?, Edit::Reposition, TF_ES_READ))
+    }
 }
 
-impl ITfEditSession_Impl for Update_Impl {
+impl ITfThreadFocusSink_Impl for TextService_Impl {
+    fn OnSetThreadFocus(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnKillThreadFocus(&self) -> Result<()> {
+        guard(|| {
+            self.hide_candidates();
+            Ok(())
+        })
+    }
+}
+
+#[implement(ITfEditSession, Agile = false)]
+struct Session {
+    service: ComObject<TextService>,
+    context: ThreadBound<ITfContext>,
+    edit: Edit,
+}
+
+impl ITfEditSession_Impl for Session_Impl {
     fn DoEditSession(&self, cookie: u32) -> Result<()> {
         guard(|| {
-            self.service
-                .apply(cookie, self.context.get(), &self.committed, &self.preedit)
-                .inspect_err(|error| log(&format!("edit session failed: {error}")))
+            let context = self.context.get();
+            let result = match &self.edit {
+                Edit::Update {
+                    committed,
+                    preedit,
+                    page,
+                } => self.service.update(cookie, context, committed, preedit, page.as_ref()),
+                Edit::Reposition => self.service.reposition_candidates(cookie, context),
+            };
+            result.inspect_err(|error| log(&format!("edit session failed: {error}")))
         })
     }
 }

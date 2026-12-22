@@ -59,7 +59,7 @@ fn main() -> windows::core::Result<()> {
         right: 320,
         bottom: 224,
     };
-    window.show(page, anchor)?;
+    window.show(page, Some(anchor))?;
 
     let mut message = MSG::default();
     unsafe {

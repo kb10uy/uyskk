@@ -271,6 +271,7 @@ struct Shared {
     target: RefCell<Option<ID2D1DCRenderTarget>>,
     page: RefCell<Option<Page>>,
     size: Cell<(f32, f32)>,
+    anchor: Cell<Option<RECT>>,
     dpi: Cell<f32>,
 }
 
@@ -367,6 +368,7 @@ impl CandidateWindow {
             target: RefCell::new(None),
             page: RefCell::new(None),
             size: Cell::new((0.0, 0.0)),
+            anchor: Cell::new(None),
             dpi: Cell::new(DEFAULT_DPI),
         });
         let window = unsafe {
@@ -398,16 +400,20 @@ impl CandidateWindow {
         Ok(Self { window, shared })
     }
 
-    pub fn show(&self, page: Page, anchor: RECT) -> Result<()> {
+    pub fn show(&self, page: Page, anchor: Option<RECT>) -> Result<()> {
         self.shared.size.set(self.shared.renderer.measure(&page)?);
         *self.shared.page.borrow_mut() = Some(page);
-        self.reposition(anchor)
+        match anchor.or(self.shared.anchor.get()) {
+            Some(anchor) => self.reposition(anchor),
+            None => Ok(()),
+        }
     }
 
     pub fn reposition(&self, anchor: RECT) -> Result<()> {
         if self.shared.page.borrow().is_none() {
             return Ok(());
         }
+        self.shared.anchor.set(Some(anchor));
         unsafe {
             let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
             let mut information = MONITORINFO {
@@ -442,6 +448,7 @@ impl CandidateWindow {
 
     pub fn hide(&self) {
         if self.shared.page.borrow_mut().take().is_some() {
+            self.shared.anchor.set(None);
             let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
         }
     }

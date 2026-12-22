@@ -116,6 +116,19 @@ Layout is a pure function from the candidates, their annotations, and the page t
 
 Applications that draw candidates themselves will receive them through `ITfCandidateListUIElement`. This is left for later.
 
+#### Candidate window
+
+The first four candidates appear only in the preedit. From the fifth, the window lists candidates in pages of seven that start at the fifth candidate. The number of candidates shown before the window will become a setting.
+
+- Rows are 28 DIP high, with the candidate at 16 DIP and its annotation to the right at 13 DIP.
+- The window is as wide as its widest row, up to 320 DIP. Annotations that do not fit end in an ellipsis. A candidate is never cut, so a long one widens the window past the limit.
+- A footer shows the position of the selected candidate among all candidates.
+- The surface follows the light or dark setting for applications. The selected row uses the highlight colors of the system.
+- The window sits 4 DIP below the left edge of the preedit. Until the application has laid out the new text, it stays where it was, or hidden if it was not shown.
+- The window passes mouse input through to the application and hides when the thread loses the focus.
+
+Selecting a candidate by a key such as `a` or `1`, moving a page at a time, and clicking a row need engine support and are left for later.
+
 #### Input mode display
 
 The mode chip and the tray indicator show the same glyph for each input mode.
