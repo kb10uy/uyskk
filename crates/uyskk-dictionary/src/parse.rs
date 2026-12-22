@@ -1,9 +1,52 @@
+use std::fmt::{self, Write};
+
 use uyskk_core::Candidate;
 
 #[derive(Default)]
 pub struct Entry {
     pub candidates: Vec<Candidate>,
     pub blocks: Vec<(String, Vec<Candidate>)>,
+}
+
+fn write_text(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    let plain = !text.contains(['/', ';', '\n', '\r']) && !text.starts_with(['[', ']']) && !text.starts_with("(concat");
+    if plain {
+        return f.write_str(text);
+    }
+    f.write_str("(concat \"")?;
+    for c in text.chars() {
+        match c {
+            '\\' | '"' => write!(f, "\\{c}")?,
+            '/' | ';' | '\n' | '\r' => write!(f, "\\{:03o}", u32::from(c))?,
+            _ => f.write_char(c)?,
+        }
+    }
+    f.write_str("\")")
+}
+
+fn write_candidates(f: &mut fmt::Formatter<'_>, candidates: &[Candidate]) -> fmt::Result {
+    for candidate in candidates {
+        write_text(f, &candidate.text)?;
+        if let Some(annotation) = &candidate.annotation {
+            f.write_char(';')?;
+            write_text(f, annotation)?;
+        }
+        f.write_char('/')?;
+    }
+    Ok(())
+}
+
+impl fmt::Display for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char('/')?;
+        write_candidates(f, &self.candidates)?;
+        for (kana, candidates) in &self.blocks {
+            write!(f, "[{kana}/")?;
+            write_candidates(f, candidates)?;
+            f.write_str("]/")?;
+        }
+        Ok(())
+    }
 }
 
 type ParseResult<T> = Result<T, &'static str>;

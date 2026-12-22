@@ -1,10 +1,12 @@
 mod decode;
 mod jisx0213;
 mod parse;
+mod personal;
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{collections::HashMap, fmt, fs, io, path::Path};
 
 use parse::Entry;
+pub use personal::PersonalDictionary;
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 
 #[derive(Default)]
@@ -37,13 +39,67 @@ impl SkkDictionary {
         }
         dictionary
     }
+
+    /// Move a candidate to the front of its entry, adding what is missing.
+    pub fn promote(&mut self, key: &LookupKey<'_>, text: &str) {
+        let entry = self.entries.entry(name(key)).or_default();
+        move_to_front(&mut entry.candidates, text);
+        let Some(kana) = key.okuri.map(|okuri| okuri.kana).filter(|kana| !kana.is_empty()) else {
+            return;
+        };
+        let index = entry
+            .blocks
+            .iter()
+            .position(|(block, _)| block == kana)
+            .unwrap_or_else(|| {
+                entry.blocks.push((kana.to_owned(), Vec::new()));
+                entry.blocks.len() - 1
+            });
+        move_to_front(&mut entry.blocks[index].1, text);
+    }
+}
+
+fn name(key: &LookupKey<'_>) -> String {
+    let mut name = key.stem.to_owned();
+    name.extend(key.okuri.map(|okuri| okuri.consonant));
+    name
+}
+
+fn move_to_front(candidates: &mut Vec<Candidate>, text: &str) {
+    let candidate = match candidates.iter().position(|candidate| candidate.text == text) {
+        Some(index) => candidates.remove(index),
+        None => Candidate::new(text),
+    };
+    candidates.insert(0, candidate);
+}
+
+fn has_okurigana(key: &str) -> bool {
+    key.ends_with(|last: char| last.is_ascii_lowercase()) && !key.starts_with(|first: char| first.is_ascii())
+}
+
+impl fmt::Display for SkkDictionary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut keys: Vec<&String> = self.entries.keys().collect();
+        keys.sort_unstable();
+        let (mut with_okurigana, without): (Vec<&String>, Vec<&String>) =
+            keys.into_iter().partition(|key| has_okurigana(key));
+        with_okurigana.reverse();
+        writeln!(f, ";; -*- coding: utf-8 -*-")?;
+        writeln!(f, ";; okuri-ari entries.")?;
+        for key in with_okurigana {
+            writeln!(f, "{key} {}", self.entries[key])?;
+        }
+        writeln!(f, ";; okuri-nasi entries.")?;
+        for key in without {
+            writeln!(f, "{key} {}", self.entries[key])?;
+        }
+        Ok(())
+    }
 }
 
 impl Dictionary for SkkDictionary {
     fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
-        let mut name = key.stem.to_owned();
-        name.extend(key.okuri.map(|okuri| okuri.consonant));
-        let Some(entry) = self.entries.get(&name) else {
+        let Some(entry) = self.entries.get(&name(key)) else {
             return Ok(Vec::new());
         };
         let preferred = entry
@@ -87,10 +143,18 @@ impl Dictionary for DictionaryStack {
         }
         Ok(merge(candidates))
     }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.dictionaries
+            .iter()
+            .try_for_each(|dictionary| dictionary.learn(key, candidate))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use uyskk_core::Okuri;
 
@@ -149,6 +213,81 @@ mod tests {
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].annotation.as_deref(), Some("first"));
         assert_eq!(candidates[1].text, "う゛");
+    }
+
+    fn key<'a>(stem: &'a str, okuri: Option<(char, &'a str)>) -> LookupKey<'a> {
+        LookupKey {
+            stem,
+            okuri: okuri.map(|(consonant, kana)| Okuri { consonant, kana }),
+        }
+    }
+
+    fn texts(dictionary: &impl Dictionary, key: &LookupKey<'_>) -> Vec<String> {
+        let candidates = dictionary.lookup(key).unwrap();
+        candidates.into_iter().map(|candidate| candidate.text).collect()
+    }
+
+    #[test]
+    fn learning_moves_a_candidate_to_the_front_and_adds_what_is_missing() {
+        let mut dictionary = SkkDictionary::parse("かんじ /漢字;文字/幹事/", |_, e| panic!("{e}"));
+        dictionary.promote(&key("かんじ", None), "幹事");
+        dictionary.promote(&key("かんじ", None), "感じ");
+        dictionary.promote(&key("へんかん", None), "変換");
+        assert_eq!(texts(&dictionary, &key("かんじ", None)), ["感じ", "幹事", "漢字"]);
+        assert_eq!(texts(&dictionary, &key("へんかん", None)), ["変換"]);
+        let kept = dictionary.lookup(&key("かんじ", None)).unwrap();
+        assert_eq!(kept[2].annotation.as_deref(), Some("文字"));
+    }
+
+    #[test]
+    fn learning_with_okurigana_fills_the_block_of_the_kana_typed() {
+        let mut dictionary = SkkDictionary::default();
+        dictionary.promote(&key("おお", Some(('k', "き"))), "大");
+        dictionary.promote(&key("おお", Some(('k', "く"))), "多");
+        dictionary.promote(&key("おお", Some(('k', ""))), "覆");
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "き")))), ["大", "覆", "多"]);
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "く")))), ["多", "覆", "大"]);
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "け")))), ["覆", "多", "大"]);
+    }
+
+    #[test]
+    fn writes_a_dictionary_that_reads_back_the_same() {
+        let mut dictionary = SkkDictionary::parse("かんじ /漢字;文字/\nabbr /略語/", |_, e| panic!("{e}"));
+        dictionary.promote(&key("おく", Some(('r', "り"))), "送");
+        dictionary.promote(&key("あ", Some(('u', "う"))), "会");
+        dictionary.promote(&key("io", None), "I/O; \"x\\y\"");
+        dictionary.promote(&key("io", None), "[");
+        dictionary.promote(&key("io", None), "(concat)");
+        dictionary.promote(&key("あい", None), "愛");
+        let text = dictionary.to_string();
+        let expected = concat!(
+            ";; -*- coding: utf-8 -*-\n",
+            ";; okuri-ari entries.\n",
+            "おくr /送/[り/送/]/\n",
+            "あu /会/[う/会/]/\n",
+            ";; okuri-nasi entries.\n",
+            "abbr /略語/\n",
+            "io /(concat \"(concat)\")/(concat \"[\")/(concat \"I\\057O\\073 \\\"x\\\\y\\\"\")/\n",
+            "あい /愛/\n",
+            "かんじ /漢字;文字/\n",
+        );
+        assert_eq!(text, expected);
+        let reread = SkkDictionary::parse(&text, |_, e| panic!("{e}"));
+        assert_eq!(reread.to_string(), text);
+        assert_eq!(texts(&reread, &key("io", None)), ["(concat)", "[", "I/O; \"x\\y\""]);
+    }
+
+    #[test]
+    fn a_stack_teaches_every_dictionary_that_learns() {
+        let personal = Arc::new(PersonalDictionary::default());
+        let mut stack = DictionaryStack::default();
+        stack.push(SkkDictionary::parse("かんじ /漢字/幹事/感じ/", |_, e| {
+            panic!("{e}")
+        }));
+        stack.push(Arc::clone(&personal));
+        stack.learn(&key("かんじ", None), &Candidate::new("幹事")).unwrap();
+        assert_eq!(texts(&stack, &key("かんじ", None)), ["幹事", "漢字", "感じ"]);
+        assert_eq!(texts(&personal, &key("かんじ", None)), ["幹事"]);
     }
 
     #[test]
