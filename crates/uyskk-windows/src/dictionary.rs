@@ -49,28 +49,48 @@ fn ask(name: &str, client: &mut Option<Client>, request: &Request) -> io::Result
     client.request(request, REQUEST_TIMEOUT)
 }
 
-impl Dictionary for ServerDictionary {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+impl ServerDictionary {
+    fn exchange(&self, request: &Request) -> Result<Response, DictionaryError> {
         let name = self.name.as_ref().map_err(Clone::clone)?;
-        let request = Request::Lookup(key.into());
         let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
         let reused = client.is_some();
-        let mut answer = ask(name, &mut client, &request);
+        let mut answer = ask(name, &mut client, request);
         if reused && answer.as_ref().is_err_and(|error| error.kind() != ErrorKind::TimedOut) {
             *client = None;
-            answer = ask(name, &mut client, &request);
+            answer = ask(name, &mut client, request);
         }
         match answer {
-            Ok(Response::Candidates(candidates)) => Ok(candidates),
             Ok(Response::Error(message)) => Err(DictionaryError::new(message)),
-            Ok(Response::Hello { .. }) => {
-                *client = None;
-                Err(DictionaryError::new("dictionary server: unexpected response"))
-            }
+            Ok(response) => Ok(response),
             Err(error) => {
                 *client = None;
                 Err(failure(error))
             }
+        }
+    }
+
+    fn unexpected(&self) -> DictionaryError {
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        DictionaryError::new("dictionary server: unexpected response")
+    }
+}
+
+impl Dictionary for ServerDictionary {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        match self.exchange(&Request::Lookup(key.into()))? {
+            Response::Candidates(candidates) => Ok(candidates),
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        let request = Request::Learn {
+            key: key.into(),
+            text: candidate.text.clone(),
+        };
+        match self.exchange(&request)? {
+            Response::Done => Ok(()),
+            _ => Err(self.unexpected()),
         }
     }
 }
@@ -98,6 +118,7 @@ mod tests {
         let response = match Request::decode(&read_frame(stream)?)? {
             Request::Hello { .. } => Response::Hello { version: VERSION },
             Request::Lookup(lookup) => respond(&lookup.stem),
+            Request::Learn { key, text } => respond(&format!("{} {text}", key.stem)),
         };
         write_frame(stream, &response.encode())
     }
@@ -142,6 +163,31 @@ mod tests {
         let dictionary = ServerDictionary::named(Ok(name));
         assert_eq!(lookup(&dictionary, "a"), Err(DictionaryError::new("no a")));
         assert_eq!(lookup(&dictionary, "b"), Err(DictionaryError::new("no b")));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tells_the_server_what_was_chosen() {
+        let name = unique_name();
+        let server = serve(&name, &[3], |request| match request {
+            "かんじ 漢字" => Response::Done,
+            "かんじ 感じ" => Response::Error("read-only".to_owned()),
+            _ => Response::Candidates(Vec::new()),
+        });
+        let dictionary = ServerDictionary::named(Ok(name));
+        let key = LookupKey {
+            stem: "かんじ",
+            okuri: None,
+        };
+        assert_eq!(dictionary.learn(&key, &Candidate::new("漢字")), Ok(()));
+        assert_eq!(
+            dictionary.learn(&key, &Candidate::new("感じ")),
+            Err(DictionaryError::new("read-only"))
+        );
+        assert_eq!(
+            dictionary.learn(&key, &Candidate::new("幹事")),
+            Err(DictionaryError::new("dictionary server: unexpected response"))
+        );
         server.join().unwrap();
     }
 

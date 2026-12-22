@@ -12,6 +12,12 @@ use uyskk_dictionary::{DictionaryStack, SkkDictionary};
 pub struct Settings {
     #[serde(default)]
     pub dictionaries: Vec<DictionaryFile>,
+    pub personal_dictionary: Option<PersonalFile>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct PersonalFile {
+    pub path: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -20,9 +26,19 @@ pub struct DictionaryFile {
     pub encoding: Option<String>,
 }
 
-pub fn directory() -> io::Result<PathBuf> {
-    let base = choose_base_strategy().map_err(io::Error::other)?;
-    Ok(base.config_dir().join("uySKK"))
+pub struct Directories {
+    pub config: PathBuf,
+    pub data: PathBuf,
+}
+
+impl Directories {
+    pub fn find() -> io::Result<Self> {
+        let base = choose_base_strategy().map_err(io::Error::other)?;
+        Ok(Self {
+            config: base.config_dir().join("uySKK"),
+            data: base.data_dir().join("uySKK"),
+        })
+    }
 }
 
 impl Settings {
@@ -31,6 +47,13 @@ impl Settings {
             Ok(text) => toml::from_str(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
+        }
+    }
+
+    pub fn personal_path(&self, directories: &Directories) -> PathBuf {
+        match &self.personal_dictionary {
+            Some(file) => directories.config.join(&file.path),
+            None => directories.data.join("personal.dic"),
         }
     }
 
@@ -86,6 +109,8 @@ mod tests {
             "encoding = \"euc-jp\"\n",
             "[[dictionaries]]\n",
             "path = \"personal.utf8\"\n",
+            "[personal_dictionary]\n",
+            "path = \"learned.dic\"\n",
         );
         fs::write(directory.join("config.toml"), text).unwrap();
         let settings = Settings::load(&directory).unwrap();
@@ -100,6 +125,15 @@ mod tests {
             },
         ];
         assert_eq!(settings.dictionaries, expected);
+        let directories = Directories {
+            config: directory.clone(),
+            data: "elsewhere".into(),
+        };
+        assert_eq!(settings.personal_path(&directories), directory.join("learned.dic"));
+        assert_eq!(
+            Settings::default().personal_path(&directories),
+            PathBuf::from("elsewhere").join("personal.dic")
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -123,6 +157,7 @@ mod tests {
                 file("absent.utf8".into()),
                 file(directory.join("personal.utf8")),
             ],
+            personal_dictionary: None,
         };
         let mut warnings = Vec::new();
         let stack = settings.open_dictionaries(&directory, |warning| warnings.push(warning));

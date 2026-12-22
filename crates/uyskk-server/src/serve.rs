@@ -1,14 +1,20 @@
 use std::io::{self, Read, Write};
 
-use uyskk_core::Dictionary;
+use uyskk_core::{Candidate, Dictionary};
 use uyskk_protocol::{Request, Response, VERSION, read_frame, write_frame};
 
 pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dictionary) -> io::Result<()> {
     loop {
         let response = match Request::decode(&read_frame(&mut reader)?)? {
-            Request::Hello { .. } => Response::Hello { version: VERSION },
+            Request::Hello { version } => Response::Hello {
+                version: version.min(VERSION),
+            },
             Request::Lookup(lookup) => match dictionary.lookup(&lookup.key()) {
                 Ok(candidates) => Response::Candidates(candidates),
+                Err(error) => Response::Error(error.to_string()),
+            },
+            Request::Learn { key, text } => match dictionary.learn(&key.key(), &Candidate::new(text)) {
+                Ok(()) => Response::Done,
                 Err(error) => Response::Error(error.to_string()),
             },
         };
@@ -20,7 +26,9 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dic
 mod tests {
     use std::io::ErrorKind;
 
-    use uyskk_core::{Candidate, DictionaryError, LookupKey, MemoryDictionary};
+    use std::sync::Mutex;
+
+    use uyskk_core::{DictionaryError, LookupKey, MemoryDictionary};
     use uyskk_protocol::{Lookup, OkuriText};
 
     use super::*;
@@ -30,6 +38,38 @@ mod tests {
     impl Dictionary for Failing {
         fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
             Err(DictionaryError::new("out of order"))
+        }
+
+        fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
+            Err(DictionaryError::new("read-only"))
+        }
+    }
+
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+
+    impl Dictionary for Recording {
+        fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+            Ok(Vec::new())
+        }
+
+        fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+            let kana = key.okuri.map_or("", |okuri| okuri.kana);
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {kana} {}", key.stem, candidate.text));
+            Ok(())
+        }
+    }
+
+    fn learn(stem: &str, okuri: Option<(char, &str)>, text: &str) -> Request {
+        let Request::Lookup(key) = lookup(stem, okuri) else {
+            unreachable!();
+        };
+        Request::Learn {
+            key,
+            text: text.to_owned(),
         }
     }
 
@@ -64,7 +104,7 @@ mod tests {
         dictionary.insert("かんじ", &["漢字", "感じ"]);
         dictionary.insert("おくr", &["送"]);
         let requests = [
-            Request::Hello { version: VERSION + 1 },
+            Request::Hello { version: VERSION },
             lookup("かんじ", None),
             lookup("おく", Some(('r', "り"))),
             lookup("ない", None),
@@ -86,6 +126,25 @@ mod tests {
         let (responses, _) = answers(&requests, &Failing);
         let failure = Response::Error("out of order".to_owned());
         assert_eq!(responses, [failure.clone(), failure]);
+    }
+
+    #[test]
+    fn answers_with_the_highest_version_both_sides_speak() {
+        let requests = [1, VERSION, VERSION + 1].map(|version| Request::Hello { version });
+        let (responses, _) = answers(&requests, &MemoryDictionary::new());
+        let expected = [1, VERSION, VERSION].map(|version| Response::Hello { version });
+        assert_eq!(responses, expected);
+    }
+
+    #[test]
+    fn passes_what_was_chosen_to_the_dictionary() {
+        let dictionary = Recording::default();
+        let requests = [learn("かんじ", None, "漢字"), learn("おく", Some(('r', "り")), "送")];
+        let (responses, _) = answers(&requests, &dictionary);
+        assert_eq!(responses, [Response::Done, Response::Done]);
+        assert_eq!(*dictionary.0.lock().unwrap(), ["かんじ  漢字", "おく り 送"]);
+        let (responses, _) = answers(&requests[..1], &Failing);
+        assert_eq!(responses, [Response::Error("read-only".to_owned())]);
     }
 
     #[test]

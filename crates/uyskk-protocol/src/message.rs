@@ -2,13 +2,15 @@ use std::io::{self, ErrorKind, Read, Write};
 
 use uyskk_core::{Candidate, LookupKey, Okuri};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
 const LOOKUP: u8 = 2;
+const LEARN: u8 = 3;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
+const DONE: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OkuriText {
@@ -50,6 +52,7 @@ impl From<&LookupKey<'_>> for Lookup {
 pub enum Request {
     Hello { version: u32 },
     Lookup(Lookup),
+    Learn { key: Lookup, text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +60,7 @@ pub enum Response {
     Hello { version: u32 },
     Candidates(Vec<Candidate>),
     Error(String),
+    Done,
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -114,6 +118,18 @@ impl<'a> Fields<'a> {
         }
     }
 
+    fn lookup(&mut self) -> io::Result<Lookup> {
+        Ok(Lookup {
+            stem: self.text()?,
+            okuri: self.optional(|fields| {
+                Ok(OkuriText {
+                    consonant: char::from_u32(fields.u32()?).ok_or_else(|| invalid("invalid consonant"))?,
+                    kana: fields.text()?,
+                })
+            })?,
+        })
+    }
+
     fn finish<T>(self, value: T) -> io::Result<T> {
         if self.0.is_empty() {
             Ok(value)
@@ -121,6 +137,14 @@ impl<'a> Fields<'a> {
             Err(invalid("trailing bytes"))
         }
     }
+}
+
+fn put_lookup(body: &mut Vec<u8>, lookup: &Lookup) {
+    put_text(body, &lookup.stem);
+    put_optional(body, lookup.okuri.as_ref(), |body, okuri| {
+        put_u32(body, okuri.consonant.into());
+        put_text(body, &okuri.kana);
+    });
 }
 
 impl Request {
@@ -133,11 +157,12 @@ impl Request {
             }
             Self::Lookup(lookup) => {
                 body.push(LOOKUP);
-                put_text(&mut body, &lookup.stem);
-                put_optional(&mut body, lookup.okuri.as_ref(), |body, okuri| {
-                    put_u32(body, okuri.consonant.into());
-                    put_text(body, &okuri.kana);
-                });
+                put_lookup(&mut body, lookup);
+            }
+            Self::Learn { key, text } => {
+                body.push(LEARN);
+                put_lookup(&mut body, key);
+                put_text(&mut body, text);
             }
         }
         body
@@ -147,15 +172,11 @@ impl Request {
         let mut fields = Fields(body);
         let request = match fields.u8()? {
             HELLO => Self::Hello { version: fields.u32()? },
-            LOOKUP => Self::Lookup(Lookup {
-                stem: fields.text()?,
-                okuri: fields.optional(|fields| {
-                    Ok(OkuriText {
-                        consonant: char::from_u32(fields.u32()?).ok_or_else(|| invalid("invalid consonant"))?,
-                        kana: fields.text()?,
-                    })
-                })?,
-            }),
+            LOOKUP => Self::Lookup(fields.lookup()?),
+            LEARN => Self::Learn {
+                key: fields.lookup()?,
+                text: fields.text()?,
+            },
             _ => return Err(invalid("unknown request")),
         };
         fields.finish(request)
@@ -182,6 +203,7 @@ impl Response {
                 body.push(ERROR);
                 put_text(&mut body, message);
             }
+            Self::Done => body.push(DONE),
         }
         body
     }
@@ -202,6 +224,7 @@ impl Response {
                 Self::Candidates(candidates)
             }
             ERROR => Self::Error(fields.text()?),
+            DONE => Self::Done,
             _ => return Err(invalid("unknown response")),
         };
         fields.finish(response)
@@ -251,6 +274,16 @@ mod tests {
             lookup("かんじ", None),
             lookup("おく", Some(('r', "り"))),
             lookup("", Some(('っ', ""))),
+            Request::Learn {
+                key: Lookup {
+                    stem: "おく".to_owned(),
+                    okuri: Some(OkuriText {
+                        consonant: 'r',
+                        kana: "り".to_owned(),
+                    }),
+                },
+                text: "送".to_owned(),
+            },
         ];
         for request in requests {
             assert_eq!(Request::decode(&request.encode()).unwrap(), request);
@@ -268,6 +301,7 @@ mod tests {
             Response::Candidates(Vec::new()),
             Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new("")]),
             Response::Error("辞書を読めません".to_owned()),
+            Response::Done,
         ];
         for response in responses {
             assert_eq!(Response::decode(&response.encode()).unwrap(), response);

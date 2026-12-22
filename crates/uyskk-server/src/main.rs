@@ -1,5 +1,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod learning;
 mod serve;
 mod settings;
 
@@ -7,21 +8,26 @@ use std::process::ExitCode;
 
 #[cfg(windows)]
 fn run() -> std::io::Result<std::convert::Infallible> {
-    use std::{io, sync::Arc, thread};
+    use std::{io, sync::Arc, thread, time::Duration};
 
     use uyskk_protocol::pipe::{self, Listener};
 
-    use crate::settings::Settings;
+    use crate::settings::{Directories, Settings};
+
+    const SAVE_DELAY: Duration = Duration::from_secs(2);
 
     let name = pipe::default_name()?;
     let mut listener =
         Listener::bind(&name).map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))?;
-    let directory = settings::directory()?;
-    let settings = Settings::load(&directory).unwrap_or_else(|error| {
-        eprintln!("uyskk-server: {}: {error}", directory.join("config.toml").display());
+    let directories = Directories::find()?;
+    let settings = Settings::load(&directories.config).unwrap_or_else(|error| {
+        let path = directories.config.join("config.toml");
+        eprintln!("uyskk-server: {}: {error}", path.display());
         Settings::default()
     });
-    let dictionaries = settings.open_dictionaries(&directory, |warning| eprintln!("uyskk-server: {warning}"));
+    let dictionaries = learning::open(&settings, &directories, SAVE_DELAY, |warning| {
+        eprintln!("uyskk-server: {warning}");
+    });
     let dictionaries = Arc::new(dictionaries);
     loop {
         let stream = listener.accept()?;
