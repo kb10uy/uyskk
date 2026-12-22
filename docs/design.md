@@ -150,6 +150,7 @@ The DLL registers a category only once the service supports it, so the registrat
 A text service lives on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. When the service is activated, the engine takes its input mode from the compartments, which is direct mode on a thread that has not used an IME yet.
 
 - `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text and the new preedit.
+- For a key that the engine says pastes, `OnKeyDown` reads the Unicode text of the clipboard and gives it to `paste` instead. The clipboard is read at no other time. A clipboard without text, or one that another program holds open, pastes nothing.
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
 - The preedit is the text the engine renders, including `▽` and `▼`. It carries a display attribute that asks the application for a dotted underline in its own colors.
 - Keys that are neither characters nor named keys of the engine, such as function keys, are never consumed.

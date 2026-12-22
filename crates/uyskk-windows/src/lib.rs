@@ -3,6 +3,7 @@
 pub mod candidate_window;
 pub mod candidates;
 pub mod chip;
+mod clipboard;
 mod compartment;
 pub mod dictionary;
 mod display_attribute;

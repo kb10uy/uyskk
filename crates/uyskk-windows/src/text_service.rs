@@ -34,7 +34,7 @@ use windows::{
 };
 
 use crate::{
-    candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, compartment::Compartment,
+    candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, clipboard, compartment::Compartment,
     dictionary::ServerDictionary, display_attribute, drawing::Factories, guard, indicator::Indicator, key, log, mode,
     server, thread_bound::ThreadBound,
 };
@@ -522,7 +522,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             let mut engine = self.state.get().engine.borrow_mut();
             let previous = engine.snapshot().mode;
-            let result = engine.process_key(&key);
+            let result = if engine.pastes(&key) {
+                engine.paste(&clipboard::text().unwrap_or_default())
+            } else {
+                engine.process_key(&key)
+            };
             let snapshot = engine.snapshot();
             let mode = snapshot.mode;
             let edit = Edit::Update {
