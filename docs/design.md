@@ -63,7 +63,13 @@ Tests should feed key sequences directly to the engine and verify state transiti
 
 ### Process model on Windows
 
-TSF loads the frontend DLL into the process of every application. Whether dictionaries, learning, and dictionary code move to a separate resident process, as CorvusSKK does, is still open. If they do, Lua embedded in dictionaries runs in the resident process while Lua key hooks run inside each application. The dictionary interface of the core allows either arrangement.
+TSF loads the frontend DLL into the process of every application. Dictionaries, learning, and dictionary code therefore live in a single resident process, as in CorvusSKK. Otherwise every application would hold its own copy of the dictionaries, several processes would write the same personal dictionary, and sandboxed applications could not reach the files.
+
+The frontend DLL keeps the engine and reaches the resident process through an implementation of the dictionary interface of the core, so the core does not change. Lua embedded in dictionaries runs in the resident process while Lua key hooks run inside each application.
+
+This applies to Windows only. Where the input method framework already runs the IME in one process, that process uses the dictionaries directly.
+
+The IPC transport, how the resident process starts and recovers, and what a lookup does when the process is unreachable are still open.
 
 ### Configuration files
 
