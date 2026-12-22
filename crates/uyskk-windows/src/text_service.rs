@@ -7,7 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use uyskk_core::{Config, Engine, InputMode};
+use uyskk_core::{CandidateList, Config, Engine, InputMode};
+use uyskk_protocol::FrontendSettings;
 use windows::{
     Win32::{
         Foundation::{E_UNEXPECTED, LPARAM, RECT, WPARAM},
@@ -39,8 +40,6 @@ use crate::{
     server, thread_bound::ThreadBound,
 };
 
-const SHOW_CHIP_ON_FOCUS: bool = true;
-
 struct Activation {
     thread_manager: ITfThreadMgr,
     client_id: u32,
@@ -60,6 +59,8 @@ struct LayoutWatch {
 struct State {
     activation: RefCell<Option<Activation>>,
     engine: RefCell<Engine>,
+    dictionary: Arc<ServerDictionary>,
+    chip_on_focus: Cell<bool>,
     composition: RefCell<Option<ITfComposition>>,
     candidates: RefCell<Option<CandidateWindow>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
@@ -95,12 +96,15 @@ pub struct TextService {
 
 impl TextService {
     pub fn new() -> Self {
-        let mut engine = Engine::new(Arc::new(Config::default()), Arc::new(ServerDictionary::new()));
+        let dictionary = Arc::new(ServerDictionary::new());
+        let mut engine = Engine::new(Arc::new(Config::default()), dictionary.clone());
         engine.set_mode(InputMode::Direct);
         Self {
             state: ThreadBound::new(State {
                 activation: RefCell::new(None),
                 engine: RefCell::new(engine),
+                dictionary,
+                chip_on_focus: Cell::new(true),
                 composition: RefCell::new(None),
                 candidates: RefCell::new(None),
                 layout_watch: RefCell::new(None),
@@ -112,7 +116,35 @@ impl TextService {
     }
 }
 
+fn config(settings: FrontendSettings) -> Config {
+    Config {
+        candidate_list: CandidateList {
+            inline: settings.inline as usize,
+            page_size: settings.page_size as usize,
+            labels: settings.labels,
+        },
+        ..Config::default()
+    }
+}
+
 impl TextService_Impl {
+    fn adopt_settings(&self, engine: &mut Engine) {
+        let state = self.state.get();
+        if let Some(settings) = state.dictionary.take_settings() {
+            state.chip_on_focus.set(settings.chip_on_focus);
+            engine.set_config(Arc::new(config(settings)));
+        }
+    }
+
+    fn shows_chip_on_focus(&self) -> bool {
+        let state = self.state.get();
+        state.dictionary.connect();
+        if let Ok(mut engine) = state.engine.try_borrow_mut() {
+            self.adopt_settings(&mut engine);
+        }
+        state.chip_on_focus.get()
+    }
+
     fn activation<T>(&self, read: impl FnOnce(&Activation) -> T) -> Result<T> {
         let activation = self.state.get().activation.borrow();
         activation.as_ref().map(read).ok_or(Error::from(E_UNEXPECTED))
@@ -415,6 +447,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Activate(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32) -> Result<()> {
         guard(|| {
             server::ensure_running();
+            self.shows_chip_on_focus();
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
@@ -527,6 +560,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             } else {
                 engine.process_key(&key)
             };
+            self.adopt_settings(&mut engine);
             let snapshot = engine.snapshot();
             let mode = snapshot.mode;
             let edit = Edit::Update {
@@ -605,7 +639,7 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 impl ITfThreadFocusSink_Impl for TextService_Impl {
     fn OnSetThreadFocus(&self) -> Result<()> {
         guard(|| {
-            if SHOW_CHIP_ON_FOCUS {
+            if self.shows_chip_on_focus() {
                 self.request_chip(None);
             }
             Ok(())
@@ -634,7 +668,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         guard(|| {
             let context = focus.as_ref().and_then(|document| unsafe { document.GetTop() }.ok());
             match context {
-                Some(context) if SHOW_CHIP_ON_FOCUS => self.request_chip(Some(&context)),
+                Some(context) if self.shows_chip_on_focus() => self.request_chip(Some(&context)),
                 _ => self.hide_chip(),
             }
             Ok(())
