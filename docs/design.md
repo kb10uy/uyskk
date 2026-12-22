@@ -13,7 +13,7 @@ On Windows, users should be able to switch between kana and direct ASCII input w
 
 ## Configuration
 
-uySKK will store settings in TOML under `$XDG_CONFIG_HOME/uySKK/` on all platforms, including Windows.
+uySKK will store settings in TOML under `%APPDATA%\uySKK\` on Windows and under `$XDG_CONFIG_HOME/uySKK/` on other platforms.
 
 ## Lua extensions
 
@@ -207,7 +207,7 @@ A mode change that does not come from a key of the engine discards the preedit, 
 
 ### Configuration files
 
-If `XDG_CONFIG_HOME` is unset, use `~/.config/uySKK/` on all platforms, including Windows.
+On Windows the configuration directory is `%APPDATA%\uySKK\`, in the roaming application data folder. On other platforms, macOS included, it is `$XDG_CONFIG_HOME/uySKK/`, or `~/.config/uySKK/` if `XDG_CONFIG_HOME` is unset or relative.
 
 | Path relative to the configuration directory | Purpose |
 | --- | --- |

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use etcetera::base_strategy::{BaseStrategy, Xdg};
+use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
 use uyskk_dictionary::{DictionaryStack, SkkDictionary};
 
@@ -21,7 +21,7 @@ pub struct DictionaryFile {
 }
 
 pub fn directory() -> io::Result<PathBuf> {
-    let base = Xdg::new().map_err(io::Error::other)?;
+    let base = choose_base_strategy().map_err(io::Error::other)?;
     Ok(base.config_dir().join("uySKK"))
 }
 
