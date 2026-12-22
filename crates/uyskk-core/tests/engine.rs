@@ -634,10 +634,25 @@ impl Dictionary for Learning {
     }
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &uyskk_core::Candidate) -> Result<(), DictionaryError> {
+        self.record("", key, candidate)
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &uyskk_core::Candidate) -> Result<(), DictionaryError> {
+        self.record("forget ", key, candidate)
+    }
+}
+
+impl Learning {
+    fn record(
+        &self,
+        what: &str,
+        key: &LookupKey<'_>,
+        candidate: &uyskk_core::Candidate,
+    ) -> Result<(), DictionaryError> {
         let okuri = key
             .okuri
             .map_or(String::new(), |okuri| format!("{}[{}]", okuri.consonant, okuri.kana));
-        let learned = format!("{}{okuri} {}", key.stem, candidate.text);
+        let learned = format!("{what}{}{okuri} {}", key.stem, candidate.text);
         self.learned.lock().unwrap().push(learned);
         if self.fails {
             Err(DictionaryError::new("read-only"))
@@ -719,6 +734,54 @@ fn commits_the_registered_word_even_when_learning_fails() {
 }
 
 #[test]
+fn asks_before_it_forgets_a_candidate() {
+    check(&[
+        (H, "K a n j i SPC SPC X", "▼感じ[削除?(Y/n)]", "", H),
+        (H, "O k u R u X", "▼送る[削除?(Y/n)]", "", H),
+        (H, "K a n j i SPC SPC X Y", "▽かんじ", "", H),
+        (H, "O k u R u X Y", "▽おくる", "", H),
+        (H, "K a n j i SPC SPC X n", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC X y", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC X C-g", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC X RET", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC X X", "▼感じ", "", H),
+        (H, "K a n j i SPC SPC X a C-j", "", "感じ", H),
+        (H, "K a n j i X", "▽かんじX", "", H),
+        (H, "X", "", "X", H),
+        (H, "H o g e SPC K a n j i SPC X Y", "[登録:ほげ]▽かんじ", "", H),
+    ]);
+    let mut engine = engine();
+    feed(&mut engine, "K a n j i SPC X");
+    assert_eq!(consumes(&engine, "Y n a RET C-c Left あ"), [true; 7]);
+    assert_eq!(engine.snapshot().candidates.unwrap().selected, 0);
+}
+
+#[test]
+fn forgets_the_candidate_only_after_a_yes() {
+    let rows: &[(&str, &[&str])] = &[
+        ("K a n j i SPC SPC X Y", &["forget かんじ 感じ"]),
+        ("O k u R u SPC X Y", &["forget おくr[る] 贈"]),
+        ("K a n j i SPC SPC X n", &[]),
+        ("K a n j i SPC SPC X n C-j", &["かんじ 感じ"]),
+    ];
+    for &(keys, expected) in rows {
+        let dictionary = Arc::new(Learning::default());
+        let mut engine = engine_with(dictionary.clone());
+        feed(&mut engine, keys);
+        assert_eq!(*dictionary.learned.lock().unwrap(), expected, "{keys}");
+    }
+    let dictionary = Arc::new(Learning {
+        fails: true,
+        ..Default::default()
+    });
+    let mut engine = engine_with(dictionary);
+    feed(&mut engine, "K a n j i SPC X");
+    let result = engine.process_key(&parse_key_sequence("Y").unwrap()[0]);
+    assert_eq!(result.error, Some(DictionaryError::new("read-only")));
+    assert_eq!(preedit(&engine), "▽かんじ");
+}
+
+#[test]
 fn commits_even_when_learning_fails() {
     let dictionary = Arc::new(Learning {
         fails: true,
@@ -736,7 +799,7 @@ fn commits_even_when_learning_fails() {
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(
         "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
-         C-q C-j C-g C-h C-m C-c A-x RET SPC S-SPC DEL ESC TAB Left Delete",
+         C-q C-j C-g C-h C-m C-c A-x RET SPC S-SPC DEL ESC TAB Left Delete Y",
     )
     .unwrap();
     let mut engine = engine();

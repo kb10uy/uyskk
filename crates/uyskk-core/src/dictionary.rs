@@ -54,6 +54,10 @@ pub trait Dictionary {
     fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
         Ok(())
     }
+
+    fn forget(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
+        Ok(())
+    }
 }
 
 impl<T: Dictionary + ?Sized> Dictionary for Arc<T> {
@@ -63,6 +67,10 @@ impl<T: Dictionary + ?Sized> Dictionary for Arc<T> {
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         (**self).learn(key, candidate)
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        (**self).forget(key, candidate)
     }
 }
 

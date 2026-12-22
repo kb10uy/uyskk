@@ -45,6 +45,7 @@ Learning and registration write to one personal dictionary, which has the highes
 
 - Committing a candidate from ▼ learns it: the candidate moves to the front of the entry for its key. With okurigana it also moves to the front of the block for the okurigana typed, as in `おくr /送/[り/送/]/`. Cancelling learns nothing.
 - Registering a word is learning a candidate that no dictionary has.
+- Deleting a candidate takes it out of the personal dictionary only. Hiding a word that another dictionary offers, as DDSKK does with `skk-ignore-dic-word`, is left for later.
 - Learning stores only the text of a candidate. Its annotation keeps coming from the other dictionaries when a lookup merges them, so it cannot go stale here.
 - The file is a UTF-8 SKK dictionary with the usual headers for entries with and without okurigana, so other SKK implementations can read it. A candidate that contains `/` or `;` is written as a `concat` string.
 
@@ -109,6 +110,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A connection starts with the client sending its protocol version. The server answers with the highest version both speak, and the client gives up unless that is its own. An application keeps the DLL it loaded until it restarts, so a new server keeps serving the DLLs of earlier versions.
 - A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
 - A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
+- A request to forget a candidate has the same shape and the same answer.
 - Reloading will be a new kind.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.

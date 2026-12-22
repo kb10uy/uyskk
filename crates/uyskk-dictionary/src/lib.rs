@@ -59,6 +59,24 @@ impl SkkDictionary {
     }
 }
 
+impl SkkDictionary {
+    /// Take a candidate out of its entry and of every okurigana block.
+    pub fn remove(&mut self, key: &LookupKey<'_>, text: &str) {
+        let name = name(key);
+        let Some(entry) = self.entries.get_mut(&name) else {
+            return;
+        };
+        entry.candidates.retain(|candidate| candidate.text != text);
+        for (_, block) in &mut entry.blocks {
+            block.retain(|candidate| candidate.text != text);
+        }
+        entry.blocks.retain(|(_, block)| !block.is_empty());
+        if entry.candidates.is_empty() && entry.blocks.is_empty() {
+            self.entries.remove(&name);
+        }
+    }
+}
+
 fn name(key: &LookupKey<'_>) -> String {
     let mut name = key.stem.to_owned();
     name.extend(key.okuri.map(|okuri| okuri.consonant));
@@ -148,6 +166,12 @@ impl Dictionary for DictionaryStack {
         self.dictionaries
             .iter()
             .try_for_each(|dictionary| dictionary.learn(key, candidate))
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.dictionaries
+            .iter()
+            .try_for_each(|dictionary| dictionary.forget(key, candidate))
     }
 }
 
@@ -248,6 +272,40 @@ mod tests {
         assert_eq!(texts(&dictionary, &key("おお", Some(('k', "き")))), ["大", "覆", "多"]);
         assert_eq!(texts(&dictionary, &key("おお", Some(('k', "く")))), ["多", "覆", "大"]);
         assert_eq!(texts(&dictionary, &key("おお", Some(('k', "け")))), ["覆", "多", "大"]);
+    }
+
+    #[test]
+    fn removing_takes_a_candidate_out_of_the_entry_and_its_blocks() {
+        let text = "おおk /大/多/[く/多/]/[き/大/多/]/\nかんじ /漢字/\n";
+        let mut dictionary = SkkDictionary::parse(text, |_, e| panic!("{e}"));
+        dictionary.remove(&key("おお", Some(('k', "き"))), "多");
+        dictionary.remove(&key("かんじ", None), "漢字");
+        dictionary.remove(&key("かんじ", None), "漢字");
+        dictionary.remove(&key("おお", Some(('k', "く"))), "無");
+        let expected = concat!(
+            ";; -*- coding: utf-8 -*-\n",
+            ";; okuri-ari entries.\n",
+            "おおk /大/[き/大/]/\n",
+            ";; okuri-nasi entries.\n",
+        );
+        assert_eq!(dictionary.to_string(), expected);
+    }
+
+    #[test]
+    fn a_stack_forgets_only_what_the_personal_dictionary_holds() {
+        let personal = Arc::new(PersonalDictionary::default());
+        let mut stack = DictionaryStack::default();
+        stack.push(SkkDictionary::parse("かんじ /漢字/幹事/", |_, e| panic!("{e}")));
+        stack.push(Arc::clone(&personal));
+        for text in ["幹事", "感じ"] {
+            stack.learn(&key("かんじ", None), &Candidate::new(text)).unwrap();
+        }
+        assert_eq!(texts(&stack, &key("かんじ", None)), ["感じ", "幹事", "漢字"]);
+        for text in ["幹事", "感じ"] {
+            stack.forget(&key("かんじ", None), &Candidate::new(text)).unwrap();
+        }
+        assert_eq!(texts(&stack, &key("かんじ", None)), ["漢字", "幹事"]);
+        assert_eq!(texts(&personal, &key("かんじ", None)), [""; 0]);
     }
 
     #[test]

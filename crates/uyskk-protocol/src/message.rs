@@ -8,6 +8,7 @@ const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
 const LOOKUP: u8 = 2;
 const LEARN: u8 = 3;
+const FORGET: u8 = 4;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
@@ -53,6 +54,7 @@ pub enum Request {
     Hello { version: u32 },
     Lookup(Lookup),
     Learn { key: Lookup, text: String },
+    Forget { key: Lookup, text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +166,11 @@ impl Request {
                 put_lookup(&mut body, key);
                 put_text(&mut body, text);
             }
+            Self::Forget { key, text } => {
+                body.push(FORGET);
+                put_lookup(&mut body, key);
+                put_text(&mut body, text);
+            }
         }
         body
     }
@@ -174,6 +181,10 @@ impl Request {
             HELLO => Self::Hello { version: fields.u32()? },
             LOOKUP => Self::Lookup(fields.lookup()?),
             LEARN => Self::Learn {
+                key: fields.lookup()?,
+                text: fields.text()?,
+            },
+            FORGET => Self::Forget {
                 key: fields.lookup()?,
                 text: fields.text()?,
             },
@@ -283,6 +294,13 @@ mod tests {
                     }),
                 },
                 text: "送".to_owned(),
+            },
+            Request::Forget {
+                key: Lookup {
+                    stem: "かんじ".to_owned(),
+                    okuri: None,
+                },
+                text: "感じ".to_owned(),
             },
         ];
         for request in requests {

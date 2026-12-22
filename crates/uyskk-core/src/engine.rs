@@ -74,6 +74,10 @@ pub enum Conversion {
         candidate: String,
         okuri: String,
     },
+    Purging {
+        candidate: String,
+        okuri: String,
+    },
 }
 
 impl fmt::Display for Conversion {
@@ -92,6 +96,7 @@ impl fmt::Display for Conversion {
                 f.write_str(pending)
             }
             Self::Selecting { candidate, okuri } => write!(f, "▼{candidate}{okuri}"),
+            Self::Purging { candidate, okuri } => write!(f, "▼{candidate}{okuri}[削除?(Y/n)]"),
         }
     }
 }
@@ -181,6 +186,7 @@ enum State {
     Normal,
     Composing(Composing),
     Selecting(Selecting),
+    Purging(Selecting),
 }
 
 enum Origin {
@@ -207,6 +213,7 @@ enum Command {
     Function(Function),
     Input { ch: char, point: bool },
     Select(usize),
+    Confirm(bool),
 }
 
 enum Dispatch {
@@ -252,6 +259,7 @@ impl Engine {
                     Command::Function(function) => self.run(function, &mut result),
                     Command::Input { ch, point } => self.input(ch, point, &mut result),
                     Command::Select(index) => self.select(index, &mut result),
+                    Command::Confirm(yes) => self.confirm(yes, &mut result),
                 }
             }
         }
@@ -280,6 +288,13 @@ impl Engine {
             ),
             State::Selecting(selecting) => (
                 Conversion::Selecting {
+                    candidate: selecting.candidates[selecting.index].text.clone(),
+                    okuri: self.mode.kana(selecting.source.okuri_kana()),
+                },
+                Some(self.candidates(selecting)),
+            ),
+            State::Purging(selecting) => (
+                Conversion::Purging {
                     candidate: selecting.candidates[selecting.index].text.clone(),
                     okuri: self.mode.kana(selecting.source.okuri_kana()),
                 },
@@ -354,6 +369,9 @@ impl Engine {
             };
         }
 
+        if matches!(self.state, State::Purging(_)) {
+            return Dispatch::Run(Command::Confirm(text == Some('Y')));
+        }
         if let State::Selecting(selecting) = &self.state
             && let Some(page) = self.candidates(selecting).page
             && let Some(row) = text.and_then(|ch| self.config.candidate_list.row(ch))
@@ -403,7 +421,8 @@ impl Engine {
             | Function::NextRow
             | Function::PreviousRow
             | Function::NextPage
-            | Function::PreviousPage => {
+            | Function::PreviousPage
+            | Function::PurgeCandidate => {
                 matches!(self.state, State::Selecting(_))
             }
         }
@@ -470,7 +489,27 @@ impl Engine {
             Function::PreviousPage => {
                 self.turn_page(false);
             }
+            Function::PurgeCandidate => {
+                if let State::Selecting(selecting) = mem::replace(&mut self.state, State::Normal) {
+                    self.state = State::Purging(selecting);
+                }
+            }
         }
+    }
+
+    fn confirm(&mut self, yes: bool, result: &mut ProcessResult) {
+        let State::Purging(selecting) = mem::replace(&mut self.state, State::Normal) else {
+            return;
+        };
+        if !yes {
+            self.state = State::Selecting(selecting);
+            return;
+        }
+        let candidate = &selecting.candidates[selecting.index];
+        if let Err(error) = self.dictionary.forget(&selecting.source.key(), candidate) {
+            result.error = Some(error);
+        }
+        self.state = State::Composing(selecting.source.unmarked());
     }
 
     fn input(&mut self, ch: char, point: bool, result: &mut ProcessResult) {
@@ -519,7 +558,7 @@ impl Engine {
                 }
                 complete && !composing.okuri_kana().is_empty()
             }
-            State::Selecting(_) => false,
+            State::Selecting(_) | State::Purging(_) => false,
         };
         if ready {
             self.convert(result);
@@ -534,7 +573,7 @@ impl Engine {
                 composing.push(&flushed);
                 result.committed.push_str(&kana.kana(&composing.unmarked().reading));
             }
-            State::Selecting(selecting) => {
+            State::Selecting(selecting) | State::Purging(selecting) => {
                 result.committed.push_str(&selecting.text(self.mode));
                 self.learn(&selecting, result);
             }
@@ -578,7 +617,7 @@ impl Engine {
                 }
                 self.state = State::Composing(composing);
             }
-            State::Selecting(selecting) => {
+            State::Selecting(selecting) | State::Purging(selecting) => {
                 let mut text = selecting.text(self.mode);
                 text.pop();
                 result.committed.push_str(&text);

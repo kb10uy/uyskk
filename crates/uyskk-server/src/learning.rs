@@ -74,6 +74,12 @@ impl Dictionary for Learner {
         let _ = self.changes.send(());
         Ok(())
     }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.dictionary.forget(key, candidate)?;
+        let _ = self.changes.send(());
+        Ok(())
+    }
 }
 
 /// Stands in for a personal dictionary that could not be read.
@@ -86,6 +92,10 @@ impl Dictionary for Unavailable {
 
     fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
         Err(DictionaryError::new(format!("nothing is learned: {}", self.0)))
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.learn(key, candidate)
     }
 }
 
@@ -181,6 +191,9 @@ mod tests {
         assert_eq!(texts(&dictionaries, "かんじ"), ["漢字", "幹事", "感じ"]);
         dictionaries.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
         dictionaries.learn(&key("とうろく"), &Candidate::new("登録")).unwrap();
+        dictionaries.learn(&key("かんじ"), &Candidate::new("監事")).unwrap();
+        dictionaries.forget(&key("かんじ"), &Candidate::new("監事")).unwrap();
+        dictionaries.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
         assert_eq!(texts(&dictionaries, "かんじ"), ["感じ", "漢字", "幹事"]);
         drop(dictionaries);
         wait_for(&directories.data.join("personal.dic"));

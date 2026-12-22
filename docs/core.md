@@ -101,6 +101,7 @@ Functions apply as follows.
 | `Backspace` | `DEL`, `C-h` | While composing |
 | `NextCandidate` | `SPC` | In ▽ and ▼ |
 | `PreviousCandidate` | `x` | In ▼ |
+| `PurgeCandidate` | `X` | In ▼ |
 | `NextRow` | `Down` | In ▼ |
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
@@ -165,6 +166,7 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `Commit` and `Enter` commit the candidate with its okurigana.
 - Every commit of a candidate tells the dictionary to learn it for the key that was looked up. A failure is reported with the result and does not stop the commit. Leaving ▼ without a commit learns nothing.
 - `Backspace` commits the candidate without its last character.
+- `PurgeCandidate` asks whether to delete the candidate, showing `[削除?(Y/n)]` after it. `Y` tells the dictionary to forget it and returns to ▽ with the okurigana joined. Any other key returns to ▼ and does nothing else. A candidate that another dictionary also offers comes back at the next lookup, without the place that learning gave it.
 - A mode change commits the candidate and switches.
 - Text input commits the candidate and is then handled as in the normal state.
 
@@ -202,6 +204,10 @@ pub trait Dictionary {
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         Ok(())
     }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        Ok(())
+    }
 }
 
 pub struct LookupKey<'a> {
@@ -218,7 +224,7 @@ pub struct Okuri<'a> {
 - `uyskk-core` owns the trait. Dictionary crates implement it.
 - The call is synchronous and returns owned candidates, so an implementation may sit behind another process.
 - An empty list means the word is unknown. An error means the lookup failed. Dictionary registration will start only for the former.
-- `learn` tells the dictionary that the user chose a candidate for a key. A dictionary that cannot learn ignores it, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
+- `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
 - `MemoryDictionary` is a small implementation for tests and tools. Its keys are SKK style: the stem followed by the okurigana consonant.
 

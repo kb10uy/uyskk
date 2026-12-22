@@ -69,6 +69,13 @@ impl ServerDictionary {
         }
     }
 
+    fn change(&self, request: Request) -> Result<(), DictionaryError> {
+        match self.exchange(&request)? {
+            Response::Done => Ok(()),
+            _ => Err(self.unexpected()),
+        }
+    }
+
     fn unexpected(&self) -> DictionaryError {
         *self.client.lock().unwrap_or_else(PoisonError::into_inner) = None;
         DictionaryError::new("dictionary server: unexpected response")
@@ -84,14 +91,17 @@ impl Dictionary for ServerDictionary {
     }
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-        let request = Request::Learn {
+        self.change(Request::Learn {
             key: key.into(),
             text: candidate.text.clone(),
-        };
-        match self.exchange(&request)? {
-            Response::Done => Ok(()),
-            _ => Err(self.unexpected()),
-        }
+        })
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.change(Request::Forget {
+            key: key.into(),
+            text: candidate.text.clone(),
+        })
     }
 }
 
@@ -119,6 +129,7 @@ mod tests {
             Request::Hello { .. } => Response::Hello { version: VERSION },
             Request::Lookup(lookup) => respond(&lookup.stem),
             Request::Learn { key, text } => respond(&format!("{} {text}", key.stem)),
+            Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
         };
         write_frame(stream, &response.encode())
     }
@@ -169,8 +180,8 @@ mod tests {
     #[test]
     fn tells_the_server_what_was_chosen() {
         let name = unique_name();
-        let server = serve(&name, &[3], |request| match request {
-            "かんじ 漢字" => Response::Done,
+        let server = serve(&name, &[4], |request| match request {
+            "かんじ 漢字" | "forget かんじ 漢字" => Response::Done,
             "かんじ 感じ" => Response::Error("read-only".to_owned()),
             _ => Response::Candidates(Vec::new()),
         });
@@ -180,6 +191,7 @@ mod tests {
             okuri: None,
         };
         assert_eq!(dictionary.learn(&key, &Candidate::new("漢字")), Ok(()));
+        assert_eq!(dictionary.forget(&key, &Candidate::new("漢字")), Ok(()));
         assert_eq!(
             dictionary.learn(&key, &Candidate::new("感じ")),
             Err(DictionaryError::new("read-only"))

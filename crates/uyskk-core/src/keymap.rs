@@ -18,6 +18,7 @@ pub enum Function {
     PreviousRow,
     NextPage,
     PreviousPage,
+    PurgeCandidate,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +67,7 @@ impl Default for Keymap {
             (KeyEvent::new(Key::Right), Function::NextPage),
             (KeyEvent::new(Key::PageUp), Function::PreviousPage),
             (KeyEvent::new(Key::Left), Function::PreviousPage),
+            (KeyEvent::new(Key::Char('X')), Function::PurgeCandidate),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))

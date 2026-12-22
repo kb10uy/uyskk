@@ -535,7 +535,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             }
             if let Some(error) = &result.error {
-                log(&format!("lookup failed: {error}"));
+                log(&format!("dictionary request failed: {error}"));
                 server::ensure_running();
             }
             if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {

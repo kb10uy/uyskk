@@ -97,6 +97,13 @@ impl Dictionary for PersonalDictionary {
         state.changed = true;
         Ok(())
     }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        let mut state = self.state();
+        state.dictionary.remove(key, &candidate.text);
+        state.changed = true;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +144,21 @@ mod tests {
         let reopened = PersonalDictionary::open(&path, |_, e| panic!("{e}")).unwrap();
         assert_eq!(texts(&reopened, "かんじ"), ["感じ", "漢字"]);
         assert_eq!(fs::read(beside(&path, ".bak")).unwrap(), fs::read(&path).unwrap());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn saves_what_it_forgot() {
+        let directory = scratch("forget");
+        let path = directory.join("personal.dic");
+        let dictionary = PersonalDictionary::open(&path, |_, e| panic!("{e}")).unwrap();
+        dictionary.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        dictionary.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
+        dictionary.save().unwrap();
+        dictionary.forget(&key("かんじ"), &Candidate::new("感じ")).unwrap();
+        assert_eq!(texts(&dictionary, "かんじ"), ["漢字"]);
+        assert!(dictionary.save().unwrap());
+        assert!(fs::read_to_string(&path).unwrap().contains("かんじ /漢字/\n"));
         fs::remove_dir_all(directory).unwrap();
     }
 

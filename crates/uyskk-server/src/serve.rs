@@ -1,6 +1,6 @@
 use std::io::{self, Read, Write};
 
-use uyskk_core::{Candidate, Dictionary};
+use uyskk_core::{Candidate, Dictionary, DictionaryError};
 use uyskk_protocol::{Request, Response, VERSION, read_frame, write_frame};
 
 pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dictionary) -> io::Result<()> {
@@ -13,12 +13,17 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dic
                 Ok(candidates) => Response::Candidates(candidates),
                 Err(error) => Response::Error(error.to_string()),
             },
-            Request::Learn { key, text } => match dictionary.learn(&key.key(), &Candidate::new(text)) {
-                Ok(()) => Response::Done,
-                Err(error) => Response::Error(error.to_string()),
-            },
+            Request::Learn { key, text } => done(dictionary.learn(&key.key(), &Candidate::new(text))),
+            Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
         };
         write_frame(&mut writer, &response.encode())?;
+    }
+}
+
+fn done(result: Result<(), DictionaryError>) -> Response {
+    match result {
+        Ok(()) => Response::Done,
+        Err(error) => Response::Error(error.to_string()),
     }
 }
 
@@ -28,7 +33,7 @@ mod tests {
 
     use std::sync::Mutex;
 
-    use uyskk_core::{DictionaryError, LookupKey, MemoryDictionary};
+    use uyskk_core::{LookupKey, MemoryDictionary};
     use uyskk_protocol::{Lookup, OkuriText};
 
     use super::*;
@@ -59,6 +64,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("{} {kana} {}", key.stem, candidate.text));
+            Ok(())
+        }
+
+        fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+            let forgotten = format!("forget {} {}", key.stem, candidate.text);
+            self.0.lock().unwrap().push(forgotten);
             Ok(())
         }
     }
@@ -139,10 +150,18 @@ mod tests {
     #[test]
     fn passes_what_was_chosen_to_the_dictionary() {
         let dictionary = Recording::default();
-        let requests = [learn("かんじ", None, "漢字"), learn("おく", Some(('r', "り")), "送")];
+        let Request::Learn { key, text } = learn("かんじ", None, "感じ") else {
+            unreachable!();
+        };
+        let requests = [
+            learn("かんじ", None, "漢字"),
+            learn("おく", Some(('r', "り")), "送"),
+            Request::Forget { key, text },
+        ];
         let (responses, _) = answers(&requests, &dictionary);
-        assert_eq!(responses, [Response::Done, Response::Done]);
-        assert_eq!(*dictionary.0.lock().unwrap(), ["かんじ  漢字", "おく り 送"]);
+        assert_eq!(responses, [Response::Done, Response::Done, Response::Done]);
+        let expected = ["かんじ  漢字", "おく り 送", "forget かんじ 感じ"];
+        assert_eq!(*dictionary.0.lock().unwrap(), expected);
         let (responses, _) = answers(&requests[..1], &Failing);
         assert_eq!(responses, [Response::Error("read-only".to_owned())]);
     }
