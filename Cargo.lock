@@ -100,6 +100,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "uyskk-protocol"
+version = "0.1.0"
+dependencies = [
+ "uyskk-core",
+]
+
+[[package]]
 name = "uyskk-repl"
 version = "0.1.0"
 dependencies = [
