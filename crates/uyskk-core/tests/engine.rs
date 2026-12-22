@@ -515,16 +515,25 @@ fn listing_engine() -> Engine {
     engine_with(Arc::new(dictionary))
 }
 
-#[test]
-fn moves_through_candidates_by_page() {
+fn check_listing_steps(steps: &[(&str, &str)]) {
     let mut engine = listing_engine();
-    let steps = [
-        ("K o u Down", "▼候1"),
+    for (index, &(keys, expected)) in steps.iter().enumerate() {
+        assert_eq!(feed(&mut engine, keys), "", "step {index}: {keys}");
+        assert_eq!(preedit(&engine), expected, "step {index}: {keys}");
+    }
+}
+
+#[test]
+fn moves_through_candidates_by_row_and_page() {
+    check_listing_steps(&[
+        ("K o u Down Up PageDown", "▽こう"),
+        ("SPC", "▼候1"),
         ("PageDown", "▼候5"),
         ("PageDown", "▼候12"),
         ("Right", "▼候19"),
         ("PageDown", "▼候19"),
-        ("SPC", "▼候20"),
+        ("Down", "▼候20"),
+        ("Down", "▼候20"),
         ("PageUp", "▼候12"),
         ("Left", "▼候5"),
         ("PageUp", "▼候4"),
@@ -532,13 +541,44 @@ fn moves_through_candidates_by_page() {
         ("Up", "▼候3"),
         ("Down", "▼候4"),
         ("Up Up Up", "▼候1"),
-        ("Up", "▽こう"),
-        ("Up PageDown PageUp", "▽こう"),
-    ];
-    for (index, (keys, expected)) in steps.into_iter().enumerate() {
-        assert_eq!(feed(&mut engine, keys), "", "step {index}: {keys}");
-        assert_eq!(preedit(&engine), expected, "step {index}: {keys}");
-    }
+        ("Up", "▼候1"),
+    ]);
+}
+
+#[test]
+fn pages_with_the_candidate_keys_once_the_list_is_shown() {
+    check_listing_steps(&[
+        ("K o u SPC SPC SPC SPC", "▼候4"),
+        ("SPC", "▼候5"),
+        ("SPC", "▼候12"),
+        ("Down", "▼候13"),
+        ("SPC", "▼候19"),
+        ("SPC", "▼候19"),
+        ("x", "▼候12"),
+        ("x", "▼候5"),
+        ("x", "▼候4"),
+        ("x", "▼候3"),
+        ("x x x", "▽こう"),
+    ]);
+}
+
+#[test]
+fn leaves_a_list_without_inline_candidates_by_the_previous_key() {
+    let mut config = Config::default();
+    config.candidate_list.inline = 0;
+    let names: Vec<String> = (1..=9).map(|number| format!("候{number}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut dictionary = dictionary();
+    dictionary.insert("こう", &names);
+    let mut engine = Engine::new(Arc::new(config), Arc::new(dictionary));
+
+    feed(&mut engine, "K o u SPC SPC");
+    assert_eq!(preedit(&engine), "▼候8");
+    feed(&mut engine, "x");
+    assert_eq!(preedit(&engine), "▼候1");
+    assert_eq!(feed(&mut engine, "d"), "候3");
+    feed(&mut engine, "K o u SPC x");
+    assert_eq!(preedit(&engine), "▽こう");
 }
 
 #[test]
@@ -548,7 +588,8 @@ fn selects_listed_candidates_by_label() {
         ("SPC SPC SPC SPC a", "候5", ""),
         ("SPC SPC SPC SPC l", "候11", ""),
         ("SPC SPC SPC SPC 3", "候7", ""),
-        ("SPC SPC SPC SPC SPC SPC d", "候7", ""),
+        ("SPC SPC SPC SPC Down Down d", "候7", ""),
+        ("SPC SPC SPC SPC SPC d", "候14", ""),
         ("SPC SPC SPC SPC 8", "候58", ""),
         ("SPC SPC SPC SPC PageDown j k", "候16", "k"),
         ("PageDown PageDown PageDown s", "候20", ""),
@@ -587,7 +628,7 @@ fn exposes_the_listed_page() {
     assert_eq!(candidates.page, Some(4..11));
     assert_eq!(candidates.labels, "asdfjkl");
 
-    feed(&mut engine, "PageDown PageDown SPC");
+    feed(&mut engine, "PageDown PageDown Down");
     let snapshot = engine.snapshot();
     let candidates = snapshot.candidates.unwrap();
     assert_eq!(candidates.selected, 19);

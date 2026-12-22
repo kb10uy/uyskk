@@ -98,8 +98,10 @@ Functions apply as follows.
 | `Enter` | `RET`, `C-m` | While composing |
 | `Cancel` | `C-g`, `ESC` | While composing |
 | `Backspace` | `DEL`, `C-h` | While composing |
-| `NextCandidate` | `SPC`, `Down` | In ▽ and ▼ |
-| `PreviousCandidate` | `x`, `Up` | In ▼ |
+| `NextCandidate` | `SPC` | In ▽ and ▼ |
+| `PreviousCandidate` | `x` | In ▼ |
+| `NextRow` | `Down` | In ▼ |
+| `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
 | `PreviousPage` | `PageUp`, `Left` | In ▼ |
 
@@ -151,8 +153,9 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 
 ### Selecting (▼)
 
-- `NextCandidate` moves forward and stops at the last candidate.
-- `PreviousCandidate` moves back. At the first candidate it returns to ▽.
+- `NextCandidate` moves forward and stops at the last candidate. Once a page of the candidate list is shown, it acts as `NextPage`, as in DDSKK.
+- `PreviousCandidate` moves back. At the first candidate it returns to ▽. On a page it acts as `PreviousPage`, and returns to ▽ if no candidate comes before the list.
+- `NextRow` and `PreviousRow` move by one candidate, on a page or before the list, and stop at the first and the last candidate.
 - `NextPage` moves to the first candidate of the next page, or of the first page while no page is shown. It stops at the last page.
 - `PreviousPage` moves to the first candidate of the previous page. On the first page it moves to the last candidate before the list.
 - A label commits the candidate on its row with its okurigana.

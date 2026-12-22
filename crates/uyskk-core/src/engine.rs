@@ -122,6 +122,16 @@ struct Selecting {
 }
 
 impl Selecting {
+    fn move_to(&mut self, target: Option<usize>) -> bool {
+        match target {
+            Some(target) if target < self.candidates.len() => {
+                self.index = target;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn text(&self, mode: InputMode) -> String {
         format!(
             "{}{}",
@@ -309,7 +319,11 @@ impl Engine {
             | Function::Commit => true,
             Function::Enter | Function::Cancel | Function::Backspace => self.is_composing(),
             Function::NextCandidate => !matches!(self.state, State::Normal),
-            Function::PreviousCandidate | Function::NextPage | Function::PreviousPage => {
+            Function::PreviousCandidate
+            | Function::NextRow
+            | Function::PreviousRow
+            | Function::NextPage
+            | Function::PreviousPage => {
                 matches!(self.state, State::Selecting(_))
             }
         }
@@ -348,8 +362,18 @@ impl Engine {
             Function::Backspace => self.backspace(result),
             Function::NextCandidate => self.next_candidate(result),
             Function::PreviousCandidate => self.previous_candidate(),
-            Function::NextPage => self.turn_page(true),
-            Function::PreviousPage => self.turn_page(false),
+            Function::NextRow => {
+                self.step(true);
+            }
+            Function::PreviousRow => {
+                self.step(false);
+            }
+            Function::NextPage => {
+                self.turn_page(true);
+            }
+            Function::PreviousPage => {
+                self.turn_page(false);
+            }
         }
     }
 
@@ -455,33 +479,51 @@ impl Engine {
         }
     }
 
+    fn on_page(&self) -> bool {
+        matches!(&self.state, State::Selecting(selecting) if self.candidates(selecting).page.is_some())
+    }
+
     fn next_candidate(&mut self, result: &mut ProcessResult) {
-        match &mut self.state {
-            State::Selecting(selecting) => {
-                if selecting.index + 1 < selecting.candidates.len() {
-                    selecting.index += 1;
-                }
-            }
-            State::Composing(composing) if composing.okuri.is_none() => {
+        if let State::Composing(composing) = &mut self.state {
+            if composing.okuri.is_none() {
                 composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
                 if !composing.reading.is_empty() {
                     self.convert(result);
                 }
             }
-            State::Composing(_) | State::Normal => {}
+        } else if self.on_page() {
+            self.turn_page(true);
+        } else {
+            self.step(true);
         }
     }
 
     fn previous_candidate(&mut self) {
-        match &mut self.state {
-            State::Selecting(selecting) if selecting.index > 0 => selecting.index -= 1,
-            _ => self.cancel(),
+        let moved = if self.on_page() {
+            self.turn_page(false)
+        } else {
+            self.step(false)
+        };
+        if !moved {
+            self.cancel();
         }
     }
 
-    fn turn_page(&mut self, forward: bool) {
+    fn step(&mut self, forward: bool) -> bool {
         let State::Selecting(selecting) = &mut self.state else {
-            return;
+            return false;
+        };
+        let target = if forward {
+            selecting.index.checked_add(1)
+        } else {
+            selecting.index.checked_sub(1)
+        };
+        selecting.move_to(target)
+    }
+
+    fn turn_page(&mut self, forward: bool) -> bool {
+        let State::Selecting(selecting) = &mut self.state else {
+            return false;
         };
         let list = &self.config.candidate_list;
         let page = list.page(selecting.index, selecting.candidates.len());
@@ -492,11 +534,7 @@ impl Engine {
             (Some(_), false) => list.inline.checked_sub(1),
             (None, false) => None,
         };
-        if let Some(target) = target
-            && target < selecting.candidates.len()
-        {
-            selecting.index = target;
-        }
+        selecting.move_to(target)
     }
 
     fn select(&mut self, index: usize, result: &mut ProcessResult) {

@@ -129,7 +129,7 @@ The first four candidates appear only in the preedit. From the fifth, the window
 - The window sits 4 DIP below the left edge of the preedit. Until the application has laid out the new text, it stays where it was, or hidden if it was not shown.
 - The window passes mouse input through to the application and hides when the thread loses the focus.
 
-A label key commits the candidate on its row. Space and the down key move the selection forward, `x` and the up key move it back, and the page keys and the left and right keys move a page at a time. Clicking a row is left for later.
+A label key commits the candidate on its row. Space and `x` move a page at a time while the window is shown, as do the page keys and the left and right keys. The up and down keys move the selection by one row. Clicking a row is left for later.
 
 #### Input mode display
 
