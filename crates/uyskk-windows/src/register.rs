@@ -12,8 +12,8 @@ use windows::{
             Input::KeyboardAndMouse::HKL,
             TextServices::{
                 CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
-                GUID_TFCAT_TIP_KEYBOARD, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
-                ITfCategoryMgr, ITfInputProcessorProfileMgr,
+                GUID_TFCAT_TIP_KEYBOARD, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
+                GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ITfCategoryMgr, ITfInputProcessorProfileMgr,
             },
         },
     },
@@ -24,10 +24,11 @@ use crate::identity::{CLSID, DESCRIPTION, PROFILE};
 
 const JAPANESE: u16 = 0x0411;
 const MAX_PATH_UNITS: usize = 32768;
-const CATEGORIES: [GUID; 4] = [
+const CATEGORIES: [GUID; 5] = [
     GUID_TFCAT_TIP_KEYBOARD,
     GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
 ];
 

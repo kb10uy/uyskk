@@ -93,7 +93,7 @@ The DLL registers a category only once the service supports it, so the registrat
 
 #### Keys and composition
 
-A text service lives on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. The engine starts in direct mode.
+A text service lives on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. When the service is activated, the engine takes its input mode from the compartments, which is direct mode on a thread that has not used an IME yet.
 
 - `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text and the new preedit.
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
@@ -166,6 +166,10 @@ The frontend mirrors the input mode in the TSF compartments and applies changes 
 | Half-width katakana | Open | `NATIVE`, `KATAKANA` |
 | Full-width ASCII | Open | `FULLSHAPE` |
 | Direct | Closed | Unchanged |
+
+When the compartments change, the keyboard being closed means direct mode. An open keyboard without `NATIVE` means full-width ASCII if `FULLSHAPE` is set and hiragana otherwise. Flags outside this table are kept as they are.
+
+A mode change that does not come from a key of the engine discards the preedit, as when the application ends the composition.
 
 ### Configuration files
 

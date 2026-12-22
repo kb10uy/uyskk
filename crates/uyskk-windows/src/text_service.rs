@@ -1,4 +1,9 @@
-use std::{cell::RefCell, mem::ManuallyDrop, ptr, slice, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    mem::ManuallyDrop,
+    ptr, slice,
+    sync::Arc,
+};
 
 use uyskk_core::{Config, Engine, InputMode};
 use windows::{
@@ -9,13 +14,15 @@ use windows::{
             Variant::VARIANT,
         },
         UI::TextServices::{
-            CLSID_TF_CategoryMgr, GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfComposition,
-            ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView,
-            ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession,
-            ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr,
-            ITfRange, ITfSource, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
-            ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
-            TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
+            CLSID_TF_CategoryMgr, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+            GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfCompartmentEventSink,
+            ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
+            ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo,
+            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession, ITfEditSession_Impl,
+            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange, ITfSource,
+            ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink,
+            ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr, TF_AE_NONE,
+            TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
             TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
         },
     },
@@ -23,8 +30,8 @@ use windows::{
 };
 
 use crate::{
-    candidate_window::CandidateWindow, candidates::Page, dictionary, display_attribute, guard, key, log,
-    thread_bound::ThreadBound,
+    candidate_window::CandidateWindow, candidates::Page, compartment::Compartment, dictionary, display_attribute,
+    guard, key, log, mode, thread_bound::ThreadBound,
 };
 
 struct Activation {
@@ -32,6 +39,8 @@ struct Activation {
     client_id: u32,
     input_attribute: u32,
     focus_cookie: u32,
+    open: Compartment,
+    conversion: Compartment,
 }
 
 struct LayoutWatch {
@@ -45,6 +54,7 @@ struct State {
     composition: RefCell<Option<ITfComposition>>,
     candidates: RefCell<Option<CandidateWindow>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
+    publishing: Cell<bool>,
 }
 
 enum Edit {
@@ -63,6 +73,7 @@ enum Edit {
     ITfDisplayAttributeProvider,
     ITfTextLayoutSink,
     ITfThreadFocusSink,
+    ITfCompartmentEventSink,
     Agile = false
 )]
 pub struct TextService {
@@ -80,6 +91,7 @@ impl TextService {
                 composition: RefCell::new(None),
                 candidates: RefCell::new(None),
                 layout_watch: RefCell::new(None),
+                publishing: Cell::new(false),
             }),
         }
     }
@@ -89,6 +101,68 @@ impl TextService_Impl {
     fn activation<T>(&self, read: impl FnOnce(&Activation) -> T) -> Result<T> {
         let activation = self.state.get().activation.borrow();
         activation.as_ref().map(read).ok_or(Error::from(E_UNEXPECTED))
+    }
+
+    fn mode(&self) -> InputMode {
+        self.state.get().engine.borrow().snapshot().mode
+    }
+
+    fn focused_context(&self) -> Option<ITfContext> {
+        let thread_manager = self.activation(|activation| activation.thread_manager.clone()).ok()?;
+        unsafe { thread_manager.GetFocus().ok()?.GetTop().ok() }
+    }
+
+    fn switch_mode(&self, mode: InputMode, context: Option<&ITfContext>) {
+        let state = self.state.get();
+        if self.mode() == mode {
+            return;
+        }
+        state.engine.borrow_mut().set_mode(mode);
+        let context = context.cloned().or_else(|| self.focused_context());
+        if let Some(context) = &context
+            && state.composition.borrow().is_some()
+        {
+            let clear = Edit::Update {
+                committed: Vec::new(),
+                preedit: Vec::new(),
+                page: None,
+            };
+            if let Err(error) = self.request(context, clear, TF_ES_READWRITE) {
+                log(&format!("clearing the preedit failed: {error}"));
+            }
+        }
+        self.mode_changed();
+    }
+
+    fn mode_changed(&self) {
+        if let Err(error) = self.publish_mode() {
+            log(&format!("publishing the mode failed: {error}"));
+        }
+    }
+
+    fn publish_mode(&self) -> Result<()> {
+        let state = self.state.get();
+        let (client_id, open, conversion) = self.activation(|activation| {
+            (
+                activation.client_id,
+                activation.open.clone(),
+                activation.conversion.clone(),
+            )
+        })?;
+        let (opened, flags) = mode::to_compartments(self.mode(), conversion.read());
+        state.publishing.set(true);
+        let result = conversion
+            .write(client_id, flags)
+            .and_then(|()| open.write(client_id, opened.into()));
+        state.publishing.set(false);
+        result
+    }
+
+    fn adopt_compartments(&self) -> Result<()> {
+        let (open, conversion) =
+            self.activation(|activation| (activation.open.clone(), activation.conversion.clone()))?;
+        self.switch_mode(mode::from_compartments(open.read() != 0, conversion.read()), None);
+        Ok(())
     }
 
     fn request(&self, context: &ITfContext, edit: Edit, access: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
@@ -260,24 +334,26 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
             let key_sink: ITfKeyEventSink = self.to_interface();
-            let focus_sink: IUnknown = self.to_interface();
+            let sink: IUnknown = self.to_interface();
             let (input_attribute, focus_cookie) = unsafe {
                 let categories: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
                 let input_attribute = categories.RegisterGUID(&display_attribute::INPUT)?;
                 keystrokes.AdviseKeyEventSink(client_id, &key_sink, true)?;
                 let source: ITfSource = thread_manager.cast()?;
-                (
-                    input_attribute,
-                    source.AdviseSink(&ITfThreadFocusSink::IID, &focus_sink)?,
-                )
+                (input_attribute, source.AdviseSink(&ITfThreadFocusSink::IID, &sink)?)
             };
+            let compartments: ITfCompartmentMgr = thread_manager.cast()?;
+            let open = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &sink)?;
+            let conversion = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &sink)?;
             *self.state.get().activation.borrow_mut() = Some(Activation {
                 thread_manager,
                 client_id,
                 input_attribute,
                 focus_cookie,
+                open,
+                conversion,
             });
-            Ok(())
+            self.adopt_compartments()
         })
     }
 
@@ -291,11 +367,15 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let Some(activation) = state.activation.borrow_mut().take() else {
                 return Ok(());
             };
+            let compartments = activation.open.unwatch().and(activation.conversion.unwatch());
             unsafe {
                 let source: ITfSource = activation.thread_manager.cast()?;
                 let focus = source.UnadviseSink(activation.focus_cookie);
                 let keystrokes: ITfKeystrokeMgr = activation.thread_manager.cast()?;
-                keystrokes.UnadviseKeyEventSink(activation.client_id).and(focus)
+                keystrokes
+                    .UnadviseKeyEventSink(activation.client_id)
+                    .and(focus)
+                    .and(compartments)
             }
         })
     }
@@ -330,8 +410,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             };
             let mut engine = self.state.get().engine.borrow_mut();
+            let previous = engine.snapshot().mode;
             let result = engine.process_key(&key);
             let snapshot = engine.snapshot();
+            let mode = snapshot.mode;
             let edit = Edit::Update {
                 committed: result.committed.encode_utf16().collect(),
                 preedit: snapshot.preedit.to_string().encode_utf16().collect(),
@@ -346,6 +428,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {
                 log(&format!("update failed: {error}"));
+            }
+            if mode != previous {
+                self.mode_changed();
             }
             Ok(true.into())
         })
@@ -387,6 +472,17 @@ impl ITfCompositionSink_Impl for TextService_Impl {
 impl ITfTextLayoutSink_Impl for TextService_Impl {
     fn OnLayoutChange(&self, context: Ref<ITfContext>, _code: TfLayoutCode, _view: Ref<ITfContextView>) -> Result<()> {
         guard(|| self.request(context.ok()?, Edit::Reposition, TF_ES_READ))
+    }
+}
+
+impl ITfCompartmentEventSink_Impl for TextService_Impl {
+    fn OnChange(&self, _id: *const GUID) -> Result<()> {
+        guard(|| {
+            if self.state.get().publishing.get() {
+                return Ok(());
+            }
+            self.adopt_compartments()
+        })
     }
 }
 

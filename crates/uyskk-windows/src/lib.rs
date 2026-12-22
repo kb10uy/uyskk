@@ -2,10 +2,12 @@
 
 pub mod candidate_window;
 pub mod candidates;
+mod compartment;
 mod dictionary;
 mod display_attribute;
 mod identity;
 mod key;
+pub mod mode;
 pub mod placement;
 mod register;
 mod text_service;
