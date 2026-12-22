@@ -51,6 +51,8 @@ The crate boundaries, file names, and development sequence below are tentative.
 | `uyskk-dictionary` | Dictionary I/O, lookup, learning, and okurigana restrictions |
 | `uyskk-lua` | Lua runtime, evaluation of embedded dictionary code, and extension APIs |
 | `uyskk-windows` | Windows Text Services Framework (TSF) integration and candidate window |
+| `uyskk-protocol` | Messages between a frontend and the dictionary server, and their transport |
+| `uyskk-server` | The resident dictionary server |
 | `uyskk-skkserv` | Optional skkserv protocol support |
 
 ### Input state and testing
@@ -69,7 +71,34 @@ The frontend DLL keeps the engine and reaches the resident process through an im
 
 This applies to Windows only. Where the input method framework already runs the IME in one process, that process uses the dictionaries directly.
 
-The IPC transport, how the resident process starts and recovers, and what a lookup does when the process is unreachable are still open.
+#### Dictionary server
+
+The resident process is `uyskk-server.exe`, one per user. It loads the dictionaries named in `config.toml` and answers lookups.
+
+The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user.
+
+- A pipe can be opened from AppContainer and low integrity processes when its security descriptor allows it, and a 32-bit DLL can use the same server. TCP loopback is closed to AppContainer processes by default, and a COM local server would add registration and launch permissions for nothing in return.
+- The pipe namespace spans sessions, so one server also serves the other sessions of the same user.
+- The user has full access. AppContainer processes may read and write data but not create instances of the pipe. A low integrity label lets low integrity processes write.
+- The server asks for the first instance of the name and exits if the name is taken, which also keeps it to one per user.
+- A client checks that the pipe is owned by its own user before it sends anything, because the readings it sends are what the user types. It cannot check the image of the server process, since an AppContainer process may not open it.
+- Development builds use a different pipe name, so they do not talk to an installed server.
+
+Messages are frames of a four-byte length and a body. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
+
+- A connection starts with both sides sending their protocol version. On a mismatch the client gives up: an application keeps the DLL it loaded until it restarts, so the two can differ after an update.
+- The only request is a lookup, with the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
+- Learning, registration, and reloading will be new kinds.
+
+A lookup runs on the UI thread of the application, so its wait is bounded.
+
+- Connecting waits 200 milliseconds at most, and a request with its answer one second. The client uses overlapped I/O and cancels what is late.
+- On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
+- For now a failure is only logged. A notice to the user comes later.
+
+The DLL starts the server when the service is activated and the pipe does not exist, at most once every few seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An installer will also start the server at logon, which covers sandboxed applications opened first.
+
+The server has no request to stop it, since any client could send one. The deploy script stops the process. Stopping will need care once the server writes a personal dictionary.
 
 ### Windows frontend
 
@@ -179,11 +208,21 @@ If `XDG_CONFIG_HOME` is unset, use `~/.config/uySKK/` on all platforms, includin
 
 | Path relative to the configuration directory | Purpose |
 | --- | --- |
-| `config.toml` | Basic settings |
+| `config.toml` | Basic settings, including the dictionaries |
 | `init.lua` | Lua extension initialization |
 | `lua/` | User-defined Lua modules |
 
 Store personal dictionaries and learning data separately from configuration. Their locations are still open.
+
+Dictionaries are listed in priority order, lowest first. A relative path is relative to the configuration directory. The encoding is detected when it is not given.
+
+```toml
+[[dictionaries]]
+path = "C:/dictionaries/SKK-JISYO.L"
+encoding = "euc-jp"
+```
+
+On Windows the server reads `config.toml`. The DLL does not read files, because it also runs in sandboxed applications.
 
 ### Development sequence
 
