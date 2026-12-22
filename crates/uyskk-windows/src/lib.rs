@@ -2,13 +2,16 @@
 
 pub mod candidate_window;
 pub mod candidates;
+pub mod chip;
 mod compartment;
 mod dictionary;
 mod display_attribute;
+pub mod drawing;
 mod identity;
 mod key;
 pub mod mode;
 pub mod placement;
+mod popup;
 mod register;
 mod text_service;
 mod thread_bound;

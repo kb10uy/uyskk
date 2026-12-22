@@ -1,9 +1,9 @@
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
-    use std::env;
+    use std::{env, rc::Rc};
 
     use uyskk_core::{Candidate, Candidates};
-    use uyskk_windows::{candidate_window::CandidateWindow, candidates::Page};
+    use uyskk_windows::{candidate_window::CandidateWindow, candidates::Page, drawing::Factories};
     use windows::Win32::{
         Foundation::RECT,
         UI::{
@@ -52,7 +52,7 @@ fn main() -> windows::core::Result<()> {
     };
 
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }?;
-    let window = CandidateWindow::new()?;
+    let window = CandidateWindow::new(Rc::new(Factories::new()?))?;
     let anchor = RECT {
         left: 200,
         top: 200,

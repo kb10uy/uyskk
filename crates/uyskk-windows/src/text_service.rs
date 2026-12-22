@@ -1,7 +1,9 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     mem::ManuallyDrop,
-    ptr, slice,
+    ptr,
+    rc::Rc,
+    slice,
     sync::Arc,
 };
 
@@ -31,7 +33,7 @@ use windows::{
 
 use crate::{
     candidate_window::CandidateWindow, candidates::Page, compartment::Compartment, dictionary, display_attribute,
-    guard, key, log, mode, thread_bound::ThreadBound,
+    drawing::Factories, guard, key, log, mode, thread_bound::ThreadBound,
 };
 
 struct Activation {
@@ -55,6 +57,7 @@ struct State {
     candidates: RefCell<Option<CandidateWindow>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
     publishing: Cell<bool>,
+    factories: OnceCell<Rc<Factories>>,
 }
 
 enum Edit {
@@ -92,6 +95,7 @@ impl TextService {
                 candidates: RefCell::new(None),
                 layout_watch: RefCell::new(None),
                 publishing: Cell::new(false),
+                factories: OnceCell::new(),
             }),
         }
     }
@@ -101,6 +105,15 @@ impl TextService_Impl {
     fn activation<T>(&self, read: impl FnOnce(&Activation) -> T) -> Result<T> {
         let activation = self.state.get().activation.borrow();
         activation.as_ref().map(read).ok_or(Error::from(E_UNEXPECTED))
+    }
+
+    fn factories(&self) -> Result<Rc<Factories>> {
+        let cell = &self.state.get().factories;
+        if let Some(factories) = cell.get() {
+            return Ok(factories.clone());
+        }
+        let factories = Rc::new(Factories::new()?);
+        Ok(cell.get_or_init(|| factories).clone())
     }
 
     fn mode(&self) -> InputMode {
@@ -249,7 +262,7 @@ impl TextService_Impl {
         let state = self.state.get();
         let anchor = text_extent(cookie, context, composition).ok();
         if state.candidates.borrow().is_none() {
-            let window = CandidateWindow::new()?;
+            let window = CandidateWindow::new(self.factories()?)?;
             *state.candidates.borrow_mut() = Some(window);
         }
         if let Some(window) = state.candidates.borrow().as_ref() {
