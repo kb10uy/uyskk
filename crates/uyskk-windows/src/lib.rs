@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 mod identity;
+mod register;
 mod text_service;
 mod thread_bound;
 
@@ -8,20 +9,24 @@ use std::{
     ffi::c_void,
     panic::{self, AssertUnwindSafe},
     ptr,
+    sync::atomic::{AtomicPtr, Ordering},
 };
 
 use windows::{
     Win32::{
-        Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, S_FALSE},
+        Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, E_UNEXPECTED, HMODULE, S_FALSE},
         System::{
             Com::{IClassFactory, IClassFactory_Impl},
             Diagnostics::Debug::OutputDebugStringW,
+            SystemServices::DLL_PROCESS_ATTACH,
         },
     },
     core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, Ref, Result, implement},
 };
 
 use crate::text_service::TextService;
+
+static MODULE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 fn log(message: &str) {
     unsafe { OutputDebugStringW(&HSTRING::from(format!("uySKK: {message}\n"))) };
@@ -64,6 +69,15 @@ impl IClassFactory_Impl for ClassFactory_Impl {
 
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
+extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
+    if reason == DLL_PROCESS_ATTACH {
+        MODULE.store(module.0, Ordering::Relaxed);
+    }
+    true.into()
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
 extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
 }
@@ -83,4 +97,22 @@ unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID
         unsafe { factory.query(iid, object) }.ok()
     })
     .into()
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+extern "system" fn DllRegisterServer() -> HRESULT {
+    guard(|| {
+        register::register(HMODULE(MODULE.load(Ordering::Relaxed))).inspect_err(|error| {
+            log(&format!("registration failed: {error}"));
+            let _ = register::unregister();
+        })
+    })
+    .into()
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+extern "system" fn DllUnregisterServer() -> HRESULT {
+    guard(register::unregister).into()
 }
