@@ -1,9 +1,11 @@
 #![cfg(windows)]
 
+pub mod candidates;
 mod dictionary;
 mod display_attribute;
 mod identity;
 mod key;
+pub mod placement;
 mod register;
 mod text_service;
 mod thread_bound;
