@@ -145,17 +145,17 @@ The mode chip and the tray indicator show the same glyph for each input mode.
 The mode chip appears beside the caret.
 
 - It shows the glyph alone, 16 DIP in a 28 DIP square, whatever the font size of the application.
-- Modes that consume keys are filled with the accent color. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
+- Modes that consume keys are filled with the highlight color of the system, like the selected candidate. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
 - It sits below the left edge of the caret with a 4 DIP gap, or above when there is no room.
-- It appears on every mode change. It also appears when a context gains focus, which is on by default and can be turned off.
-- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. It is not shown when the caret position is unavailable.
+- It appears on every mode change. It also appears when a context or the thread gains focus, which is on by default and will become a setting.
+- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session. The chip is not shown when the application does not report it.
 - It is not animated and passes mouse input through to the application.
 
 The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
 
 - The icon is the glyph in one color, black or white to match the taskbar. Full-width ASCII and direct mode differ only in glyph width.
-- Icons are drawn at run time with DirectWrite, sharing code with the chip. If they are illegible at 100% scale, hand-tuned icon files replace them. The profile icon is a static resource.
-- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes.
+- Icons are drawn at run time with DirectWrite, sharing code with the chip, in a semibold weight at the size of a small icon. If they are illegible at 100% scale, hand-tuned icon files replace them. The profile icon is a static resource.
+- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes, which the service shows itself as a popup menu.
 - The tooltip reads `uySKK - ` followed by the mode name.
 
 The frontend mirrors the input mode in the TSF compartments and applies changes that the OS makes to them.
