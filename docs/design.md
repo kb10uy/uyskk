@@ -39,6 +39,25 @@ We aim to preserve compatibility with existing SKK dictionaries while adding per
 
 DDSKK, CorvusSKK, AquaSKK, and macSKK already record this in personal dictionaries as blocks per okurigana, such as `おおk /大/多/[く/多/]/[き/大/]/`. The blocks grow by learning and are not used in distributed dictionaries. uySKK should read this format, compare against the okurigana typed when conversion starts, and by default move matching candidates to the front rather than hide the others. Whether to add a shorter notation for dictionary authors is still open.
 
+### Personal dictionary
+
+Learning and registration write to one personal dictionary, which has the highest priority among the dictionaries.
+
+- Committing a candidate from ▼ learns it: the candidate moves to the front of the entry for its key. With okurigana it also moves to the front of the block for the okurigana typed, as in `おくr /送/[り/送/]/`. Cancelling learns nothing.
+- Registering a word is learning a candidate that no dictionary has.
+- Learning stores only the text of a candidate. Its annotation keeps coming from the other dictionaries when a lookup merges them, so it cannot go stale here.
+- The file is a UTF-8 SKK dictionary with the usual headers for entries with and without okurigana, so other SKK implementations can read it. A candidate that contains `/` or `;` is written as a `concat` string.
+
+The process that owns the dictionaries keeps the personal dictionary in memory and rewrites the whole file two seconds after the last change.
+
+- It writes a temporary file and replaces the dictionary with it, so a stop in between leaves either the old content or the new one.
+- A process that is stopped loses at most those two seconds. There is no request to stop it and it does not watch for the end of the session.
+- When it starts, it keeps the content it found as a backup beside the file, one generation.
+- If the file exists but cannot be read, nothing is learned and the file is left alone.
+- Edits made by hand while the process runs are overwritten. Lines that cannot be parsed are reported and dropped at the next save.
+
+An append-only log would lose nothing, but it needs compaction and the two seconds are not worth it.
+
 ## Proposed implementation
 
 The crate boundaries, file names, and development sequence below are tentative.
@@ -87,9 +106,10 @@ The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user
 
 Messages are frames of a four-byte length and a body. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
 
-- A connection starts with both sides sending their protocol version. On a mismatch the client gives up: an application keeps the DLL it loaded until it restarts, so the two can differ after an update.
-- The only request is a lookup, with the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
-- Learning, registration, and reloading will be new kinds.
+- A connection starts with the client sending its protocol version. The server answers with the highest version both speak, and the client gives up unless that is its own. An application keeps the DLL it loaded until it restarts, so a new server keeps serving the DLLs of earlier versions.
+- A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
+- A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
+- Reloading will be a new kind.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
 
@@ -215,7 +235,12 @@ On Windows the configuration directory is `%APPDATA%\uySKK\`, in the roaming app
 | `init.lua` | Lua extension initialization |
 | `lua/` | User-defined Lua modules |
 
-Store personal dictionaries and learning data separately from configuration. Their locations are still open.
+The personal dictionary is `personal.dic` in the data directory: `%APPDATA%\uySKK\` on Windows, which is also the configuration directory, and `$XDG_DATA_HOME/uySKK/`, or `~/.local/share/uySKK/`, on other platforms. `config.toml` can name another file, relative to the configuration directory.
+
+```toml
+[personal_dictionary]
+path = "D:/sync/personal.dic"
+```
 
 Dictionaries are listed in priority order, lowest first. A relative path is relative to the configuration directory. The encoding is detected when it is not given.
 
