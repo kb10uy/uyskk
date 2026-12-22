@@ -71,6 +71,73 @@ This applies to Windows only. Where the input method framework already runs the 
 
 The IPC transport, how the resident process starts and recovers, and what a lookup does when the process is unreachable are still open.
 
+### Windows frontend
+
+#### Registration
+
+The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese profile, and the TSF categories. An installer will call the same entry point.
+
+During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
+
+The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
+
+Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build.
+
+Every COM method catches panics, because unwinding out of one aborts the application. Logs go to `OutputDebugStringW`, because a sandboxed application cannot write files.
+
+A 32-bit DLL is left for later.
+
+#### Windows drawn by the frontend
+
+The candidate window and the mode chip are popup windows that the DLL creates in the process of the application and draws with Direct2D and DirectWrite.
+
+- A window owned by the resident process could not appear above immersive applications.
+- DirectWrite provides font fallback for the JIS X 0213 characters that dictionaries contain, and color emoji.
+
+The windows never take focus. They are placed from the text extent of the composition, follow layout changes, and flip above the text when there is no room below.
+
+Layout is a pure function from the candidates, their annotations, and the page to a display list, so it is tested without TSF. An example binary opens the windows with fixed data.
+
+Applications that draw candidates themselves will receive them through `ITfCandidateListUIElement`. This is left for later.
+
+#### Input mode display
+
+The mode chip and the tray indicator show the same glyph for each input mode.
+
+| Input mode | Glyph |
+| --- | --- |
+| Hiragana | あ |
+| Katakana | ア |
+| Half-width katakana | ｱ |
+| Full-width ASCII | Ａ |
+| Direct | A |
+
+The mode chip appears beside the caret.
+
+- It shows the glyph alone, 16 DIP in a 28 DIP square, whatever the font size of the application.
+- Modes that consume keys are filled with the accent color. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
+- It sits below the left edge of the caret with a 4 DIP gap, or above when there is no room.
+- It appears on every mode change. It also appears when a context gains focus, which is on by default and can be turned off.
+- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. It is not shown when the caret position is unavailable.
+- It is not animated and passes mouse input through to the application.
+
+The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
+
+- The icon is the glyph in one color, black or white to match the taskbar. Full-width ASCII and direct mode differ only in glyph width.
+- Icons are drawn at run time with DirectWrite, sharing code with the chip. If they are illegible at 100% scale, hand-tuned icon files replace them. The profile icon is a static resource.
+- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes.
+- The tooltip reads `uySKK - ` followed by the mode name.
+
+The frontend mirrors the input mode in the TSF compartments and applies changes that the OS makes to them.
+
+| Input mode | `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE` | Flags in `GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION` |
+| --- | --- | --- |
+| Hiragana | Open | `NATIVE`, `FULLSHAPE` |
+| Katakana | Open | `NATIVE`, `KATAKANA`, `FULLSHAPE` |
+| Half-width katakana | Open | `NATIVE`, `KATAKANA` |
+| Full-width ASCII | Open | `FULLSHAPE` |
+| Direct | Closed | Unchanged |
+
 ### Configuration files
 
 If `XDG_CONFIG_HOME` is unset, use `~/.config/uySKK/` on all platforms, including Windows.
