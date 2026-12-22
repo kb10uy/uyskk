@@ -34,8 +34,9 @@ use windows::{
 };
 
 use crate::{
-    candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, compartment::Compartment, dictionary,
-    display_attribute, drawing::Factories, guard, indicator::Indicator, key, log, mode, thread_bound::ThreadBound,
+    candidate_window::CandidateWindow, candidates::Page, chip::ModeChip, compartment::Compartment,
+    dictionary::ServerDictionary, display_attribute, drawing::Factories, guard, indicator::Indicator, key, log, mode,
+    thread_bound::ThreadBound,
 };
 
 const SHOW_CHIP_ON_FOCUS: bool = true;
@@ -94,7 +95,7 @@ pub struct TextService {
 
 impl TextService {
     pub fn new() -> Self {
-        let mut engine = Engine::new(Arc::new(Config::default()), Arc::new(dictionary::builtin()));
+        let mut engine = Engine::new(Arc::new(Config::default()), Arc::new(ServerDictionary::new()));
         engine.set_mode(InputMode::Direct);
         Self {
             state: ThreadBound::new(State {

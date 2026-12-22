@@ -4,7 +4,7 @@ pub mod candidate_window;
 pub mod candidates;
 pub mod chip;
 mod compartment;
-mod dictionary;
+pub mod dictionary;
 mod display_attribute;
 pub mod drawing;
 mod icon;

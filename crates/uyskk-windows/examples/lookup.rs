@@ -1,0 +1,20 @@
+use std::env;
+
+use uyskk_core::{Dictionary, LookupKey};
+use uyskk_windows::dictionary::ServerDictionary;
+
+fn main() {
+    let dictionary = ServerDictionary::new();
+    for stem in env::args().skip(1) {
+        match dictionary.lookup(&LookupKey {
+            stem: &stem,
+            okuri: None,
+        }) {
+            Ok(candidates) => {
+                let texts: Vec<&str> = candidates.iter().map(|candidate| candidate.text.as_str()).collect();
+                println!("{stem}: {}", texts.join(" / "));
+            }
+            Err(error) => println!("{stem}: {error}"),
+        }
+    }
+}

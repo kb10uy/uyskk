@@ -1,26 +1,165 @@
-use uyskk_core::MemoryDictionary;
+use std::{
+    io::{self, ErrorKind},
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
-const ENTRIES: &[(&str, &[&str])] = &[
-    ("にほんご", &["日本語"]),
-    ("かんじ", &["漢字", "感じ", "幹事"]),
-    ("へんかん", &["変換"]),
-    ("にゅうりょく", &["入力"]),
-    (
-        "こう",
-        &[
-            "高", "校", "項", "工", "公", "甲", "光", "好", "幸", "後", "香", "候", "孝", "硬", "鋼",
-        ],
-    ),
-    ("おくr", &["送", "贈"]),
-    ("かk", &["書", "欠"]),
-    ("つかt", &["使"]),
-    ("かんがe", &["考"]),
-];
+use uyskk_core::{Candidate, Dictionary, LookupError, LookupKey};
+use uyskk_protocol::{
+    Request, Response,
+    pipe::{self, Client},
+};
 
-pub fn builtin() -> MemoryDictionary {
-    let mut dictionary = MemoryDictionary::new();
-    for (key, candidates) in ENTRIES {
-        dictionary.insert(key, candidates);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub struct ServerDictionary {
+    name: Result<String, LookupError>,
+    client: Mutex<Option<Client>>,
+}
+
+impl ServerDictionary {
+    pub fn new() -> Self {
+        Self::named(pipe::default_name())
     }
-    dictionary
+
+    fn named(name: io::Result<String>) -> Self {
+        Self {
+            name: name.map_err(failure),
+            client: Mutex::new(None),
+        }
+    }
+}
+
+impl Default for ServerDictionary {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn failure(error: io::Error) -> LookupError {
+    LookupError::new(format!("dictionary server: {error}"))
+}
+
+fn ask(name: &str, client: &mut Option<Client>, request: &Request) -> io::Result<Response> {
+    let client = match client {
+        Some(client) => client,
+        None => client.insert(Client::connect(name, CONNECT_TIMEOUT)?),
+    };
+    client.request(request, REQUEST_TIMEOUT)
+}
+
+impl Dictionary for ServerDictionary {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, LookupError> {
+        let name = self.name.as_ref().map_err(Clone::clone)?;
+        let request = Request::Lookup(key.into());
+        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        let reused = client.is_some();
+        let mut answer = ask(name, &mut client, &request);
+        if reused && answer.as_ref().is_err_and(|error| error.kind() != ErrorKind::TimedOut) {
+            *client = None;
+            answer = ask(name, &mut client, &request);
+        }
+        match answer {
+            Ok(Response::Candidates(candidates)) => Ok(candidates),
+            Ok(Response::Error(message)) => Err(LookupError::new(message)),
+            Ok(Response::Hello { .. }) => {
+                *client = None;
+                Err(LookupError::new("dictionary server: unexpected response"))
+            }
+            Err(error) => {
+                *client = None;
+                Err(failure(error))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs::File,
+        process,
+        sync::atomic::{AtomicU32, Ordering},
+        thread::{self, JoinHandle},
+    };
+
+    use uyskk_protocol::{VERSION, pipe::Listener, read_frame, write_frame};
+
+    use super::*;
+
+    fn unique_name() -> String {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!(r"\\.\pipe\uyskk-windows-test-{}-{number}", process::id())
+    }
+
+    fn answer(stream: &mut File, respond: &impl Fn(&str) -> Response) -> io::Result<()> {
+        let response = match Request::decode(&read_frame(stream)?)? {
+            Request::Hello { .. } => Response::Hello { version: VERSION },
+            Request::Lookup(lookup) => respond(&lookup.stem),
+        };
+        write_frame(stream, &response.encode())
+    }
+
+    fn serve(
+        name: &str,
+        lookups_per_connection: &'static [usize],
+        respond: impl Fn(&str) -> Response + Send + 'static,
+    ) -> JoinHandle<()> {
+        let mut listener = Listener::bind(name).unwrap();
+        thread::spawn(move || {
+            for lookups in lookups_per_connection {
+                let mut stream = listener.accept().unwrap();
+                for _ in 0..=*lookups {
+                    answer(&mut stream, &respond).unwrap();
+                }
+            }
+        })
+    }
+
+    fn lookup(dictionary: &ServerDictionary, stem: &str) -> Result<Vec<Candidate>, LookupError> {
+        dictionary.lookup(&LookupKey { stem, okuri: None })
+    }
+
+    #[test]
+    fn looks_words_up_and_reconnects_when_the_connection_is_gone() {
+        let name = unique_name();
+        let server = serve(&name, &[2, 1], |stem| {
+            Response::Candidates(vec![Candidate::new(stem.to_uppercase())])
+        });
+        let dictionary = ServerDictionary::named(Ok(name));
+        for stem in ["a", "b", "c"] {
+            assert_eq!(lookup(&dictionary, stem), Ok(vec![Candidate::new(stem.to_uppercase())]));
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_the_error_of_the_server_and_keeps_the_connection() {
+        let name = unique_name();
+        let server = serve(&name, &[2], |stem| Response::Error(format!("no {stem}")));
+        let dictionary = ServerDictionary::named(Ok(name));
+        assert_eq!(lookup(&dictionary, "a"), Err(LookupError::new("no a")));
+        assert_eq!(lookup(&dictionary, "b"), Err(LookupError::new("no b")));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fails_without_a_server_and_recovers_once_it_runs() {
+        let name = unique_name();
+        let dictionary = ServerDictionary::named(Ok(name.clone()));
+        let error = lookup(&dictionary, "a").unwrap_err();
+        assert!(error.to_string().starts_with("dictionary server: "), "{error}");
+        let server = serve(&name, &[1], |_| Response::Candidates(Vec::new()));
+        assert_eq!(lookup(&dictionary, "a"), Ok(Vec::new()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fails_without_a_pipe_name() {
+        let dictionary = ServerDictionary::named(Err(io::Error::other("no token")));
+        let error = lookup(&dictionary, "a").unwrap_err();
+        assert_eq!(error, LookupError::new("dictionary server: no token"));
+    }
 }

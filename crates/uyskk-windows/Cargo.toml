@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(windows)'.dependencies]
 uyskk-core.workspace = true
+uyskk-protocol.workspace = true
 windows = { version = "0.101", features = [
     "Foundation_Numerics",
     "Win32_Foundation",
