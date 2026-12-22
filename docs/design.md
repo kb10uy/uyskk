@@ -97,7 +97,7 @@ A text service lives on one thread, and TSF calls it only there. It owns one eng
 
 - `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text and the new preedit.
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
-- The preedit is the text the engine renders, including `▽` and `▼`.
+- The preedit is the text the engine renders, including `▽` and `▼`. It carries a display attribute that asks the application for a dotted underline in its own colors.
 - Keys that are neither characters nor named keys of the engine, such as function keys, are never consumed.
 - When the application ends the composition, the service resets the engine and removes the preedit from the document.
 

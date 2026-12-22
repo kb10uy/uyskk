@@ -4,22 +4,29 @@ use uyskk_core::{Config, Engine, InputMode};
 use windows::{
     Win32::{
         Foundation::{E_UNEXPECTED, LPARAM, WPARAM},
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Variant::VARIANT,
+        },
         UI::TextServices::{
-            ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition,
-            ITfEditSession, ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl,
-            ITfKeystrokeMgr, ITfRange, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx,
-            ITfTextInputProcessorEx_Impl, ITfThreadMgr, TF_AE_NONE, TF_ANCHOR_END, TF_ES_ASYNCDONTCARE,
-            TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE,
+            CLSID_TF_CategoryMgr, GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfComposition,
+            ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfDisplayAttributeInfo,
+            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfEditSession, ITfEditSession_Impl,
+            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfRange,
+            ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfThreadMgr,
+            TF_AE_NONE, TF_ANCHOR_END, TF_ES_ASYNCDONTCARE, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION,
+            TF_SELECTIONSTYLE,
         },
     },
     core::{BOOL, ComObject, Error, GUID, IUnknownImpl, Interface, Ref, Result, implement},
 };
 
-use crate::{dictionary, guard, key, log, thread_bound::ThreadBound};
+use crate::{dictionary, display_attribute, guard, key, log, thread_bound::ThreadBound};
 
 struct Activation {
     thread_manager: ITfThreadMgr,
     client_id: u32,
+    input_attribute: u32,
 }
 
 struct State {
@@ -28,7 +35,13 @@ struct State {
     composition: RefCell<Option<ITfComposition>>,
 }
 
-#[implement(ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink, Agile = false)]
+#[implement(
+    ITfTextInputProcessorEx,
+    ITfKeyEventSink,
+    ITfCompositionSink,
+    ITfDisplayAttributeProvider,
+    Agile = false
+)]
 pub struct TextService {
     state: ThreadBound<State>,
 }
@@ -48,10 +61,13 @@ impl TextService {
 }
 
 impl TextService_Impl {
-    fn request_update(&self, context: &ITfContext, committed: &str, preedit: &str) -> Result<()> {
+    fn activation<T>(&self, read: impl FnOnce(&Activation) -> T) -> Result<T> {
         let activation = self.state.get().activation.borrow();
-        let client_id = activation.as_ref().ok_or(Error::from(E_UNEXPECTED))?.client_id;
-        drop(activation);
+        activation.as_ref().map(read).ok_or(Error::from(E_UNEXPECTED))
+    }
+
+    fn request_update(&self, context: &ITfContext, committed: &str, preedit: &str) -> Result<()> {
+        let client_id = self.activation(|activation| activation.client_id)?;
         let session: ITfEditSession = Update {
             service: self.to_object(),
             context: ThreadBound::new(context.clone()),
@@ -64,6 +80,7 @@ impl TextService_Impl {
 
     fn apply(&self, cookie: u32, context: &ITfContext, committed: &[u16], preedit: &[u16]) -> Result<()> {
         let state = self.state.get();
+        let input_attribute = self.activation(|activation| activation.input_attribute)?;
         let existing = state.composition.borrow().clone();
         let composition = match existing {
             Some(composition) => composition,
@@ -73,11 +90,17 @@ impl TextService_Impl {
         unsafe {
             let range = composition.GetRange()?;
             range.SetText(cookie, 0, &[committed, preedit].concat())?;
+            let attribute = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+            attribute.Clear(cookie, &range)?;
             if !committed.is_empty() {
                 let start = range.Clone()?;
                 let mut shifted = 0;
                 start.ShiftStart(cookie, committed.len() as i32, &mut shifted, ptr::null())?;
                 composition.ShiftStart(cookie, &start)?;
+            }
+            if !preedit.is_empty() {
+                let value = VARIANT::from(input_attribute as i32);
+                attribute.SetValue(cookie, &composition.GetRange()?, &value)?;
             }
             range.Collapse(cookie, TF_ANCHOR_END)?;
             select(context, cookie, range)?;
@@ -123,10 +146,15 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
             let sink: ITfKeyEventSink = self.to_interface();
+            let input_attribute = unsafe {
+                let categories: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+                categories.RegisterGUID(&display_attribute::INPUT)?
+            };
             unsafe { keystrokes.AdviseKeyEventSink(client_id, &sink, true) }?;
             *self.state.get().activation.borrow_mut() = Some(Activation {
                 thread_manager,
                 client_id,
+                input_attribute,
             });
             Ok(())
         })
@@ -197,6 +225,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnPreservedKey(&self, _context: Ref<ITfContext>, _id: *const GUID) -> Result<BOOL> {
         Ok(false.into())
+    }
+}
+
+impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
+    fn EnumDisplayAttributeInfo(&self) -> Result<IEnumTfDisplayAttributeInfo> {
+        Ok(display_attribute::enumerate())
+    }
+
+    fn GetDisplayAttributeInfo(&self, id: *const GUID) -> Result<ITfDisplayAttributeInfo> {
+        display_attribute::find(id)
     }
 }
 

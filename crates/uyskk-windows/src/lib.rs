@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 mod dictionary;
+mod display_attribute;
 mod identity;
 mod key;
 mod register;
