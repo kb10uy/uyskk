@@ -351,6 +351,10 @@ impl Engine {
         }
     }
 
+    pub fn set_config(&mut self, config: Arc<Config>) {
+        self.config = config;
+    }
+
     pub fn set_mode(&mut self, mode: InputMode) {
         self.reset();
         self.mode = mode;

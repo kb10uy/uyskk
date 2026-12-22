@@ -14,6 +14,7 @@ impl Engine {
     pub fn pastes(&self, key: &KeyEvent) -> bool;
     pub fn paste(&mut self, text: &str) -> ProcessResult;
     pub fn snapshot(&self) -> Snapshot<'_>;
+    pub fn set_config(&mut self, config: Arc<Config>);
     pub fn set_mode(&mut self, mode: InputMode);
     pub fn reset(&mut self);
 }
@@ -245,6 +246,8 @@ pub struct Okuri<'a> {
 ## Configuration data
 
 `Config` holds the romaji table, the keymap, and the candidate list. All are data with built-in defaults. Loading them from files is outside the core.
+
+`set_config` replaces the configuration at any time. The state is kept and is read against the new configuration from then on, so a page of candidates can change under a selection.
 
 The candidate list says how a frontend lists candidates, because labels and pages are meaningful only against the rows on screen.
 

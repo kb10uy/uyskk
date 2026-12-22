@@ -379,6 +379,19 @@ fn exposes_structured_preedit_and_candidates() {
 }
 
 #[test]
+fn takes_a_new_configuration_in_the_middle_of_a_selection() {
+    let mut engine = engine();
+    feed(&mut engine, "K a n j i SPC SPC");
+    assert_eq!(engine.snapshot().candidates.unwrap().page, None);
+    let mut config = Config::default();
+    config.candidate_list.inline = 1;
+    config.candidate_list.page_size = 1;
+    engine.set_config(Arc::new(config));
+    assert_eq!(engine.snapshot().candidates.unwrap().page, Some(1..2));
+    assert_eq!(feed(&mut engine, "SPC a"), "幹事");
+}
+
+#[test]
 fn reset_discards_uncommitted_input() {
     for keys in ["k", "K a n", "O k u R", "K a n j i SPC", "H o g e SPC a K a"] {
         let mut engine = engine();
