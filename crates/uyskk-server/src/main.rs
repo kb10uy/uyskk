@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 #[cfg(windows)]
 fn run() -> std::io::Result<std::convert::Infallible> {
-    use std::{io, path::PathBuf, sync::Arc, thread};
+    use std::{io, sync::Arc, thread};
 
     use uyskk_protocol::pipe::{self, Listener};
 
@@ -16,7 +16,7 @@ fn run() -> std::io::Result<std::convert::Infallible> {
     let name = pipe::default_name()?;
     let mut listener =
         Listener::bind(&name).map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))?;
-    let directory = settings::directory().unwrap_or_else(|| PathBuf::from("."));
+    let directory = settings::directory()?;
     let settings = Settings::load(&directory).unwrap_or_else(|error| {
         eprintln!("uyskk-server: {}: {error}", directory.join("config.toml").display());
         Settings::default()

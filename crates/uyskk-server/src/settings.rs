@@ -1,9 +1,10 @@
 use std::{
-    env, fs,
+    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
+use etcetera::base_strategy::{BaseStrategy, Xdg};
 use serde::Deserialize;
 use uyskk_dictionary::{DictionaryStack, SkkDictionary};
 
@@ -19,12 +20,9 @@ pub struct DictionaryFile {
     pub encoding: Option<String>,
 }
 
-pub fn directory() -> Option<PathBuf> {
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(env::home_dir()?.join(".config")))?;
-    Some(base.join("uySKK"))
+pub fn directory() -> io::Result<PathBuf> {
+    let base = Xdg::new().map_err(io::Error::other)?;
+    Ok(base.config_dir().join("uySKK"))
 }
 
 impl Settings {
@@ -54,7 +52,7 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use std::process;
+    use std::{env, process};
 
     use uyskk_core::{Candidate, Dictionary, LookupKey};
 
