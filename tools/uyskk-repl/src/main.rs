@@ -64,14 +64,14 @@ fn main() -> io::Result<()> {
         let mut committed = String::new();
         let mut passed = Vec::new();
         for token in line.split_whitespace() {
-            let key: KeyEvent = match token.parse() {
-                Ok(key) => key,
-                Err(error) => {
+            let result = match (token.strip_prefix("paste:"), token.parse::<KeyEvent>()) {
+                (Some(text), _) => engine.paste(text),
+                (None, Ok(key)) => engine.process_key(&key),
+                (None, Err(error)) => {
                     eprintln!("{error}");
                     continue;
                 }
             };
-            let result = engine.process_key(&key);
             committed.push_str(&result.committed);
             if !result.consumed {
                 passed.push(token);

@@ -11,6 +11,8 @@ impl Engine {
     pub fn new(config: Arc<Config>, dictionary: Arc<dyn Dictionary>) -> Self;
     pub fn would_consume(&self, key: &KeyEvent) -> bool;
     pub fn process_key(&mut self, key: &KeyEvent) -> ProcessResult;
+    pub fn pastes(&self, key: &KeyEvent) -> bool;
+    pub fn paste(&mut self, text: &str) -> ProcessResult;
     pub fn snapshot(&self) -> Snapshot<'_>;
     pub fn set_mode(&mut self, mode: InputMode);
     pub fn reset(&mut self);
@@ -23,6 +25,8 @@ Results of one operation and the current state are separate.
 - `Snapshot` is the current state: the input mode, the preedit, and the candidates while one is being selected, with the page that a candidate list shows and the labels of its rows. A frontend may take a snapshot at any time to redraw.
 
 Committed text and a non-empty preedit can appear after the same key. Typing the next word while a candidate is selected commits the candidate and starts new input.
+
+The engine cannot read a clipboard. `pastes` says that a key asks for one, and the frontend then calls `paste` with the text instead of `process_key`. A frontend that has no clipboard passes the key to `process_key`, which consumes it and does nothing.
 
 `reset` discards everything uncommitted and produces no output. A frontend calls it when the OS ends the composition from outside. This is different from the SKK cancel command, which steps back one state.
 
@@ -102,6 +106,7 @@ Functions apply as follows.
 | `NextCandidate` | `SPC` | In ▽ and ▼ |
 | `PreviousCandidate` | `x` | In ▼ |
 | `PurgeCandidate` | `X` | In ▼ |
+| `Paste` | `C-v` | While composing |
 | `NextRow` | `Down` | In ▼ |
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
@@ -169,6 +174,15 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `PurgeCandidate` asks whether to delete the candidate, showing `[削除?(Y/n)]` after it. `Y` tells the dictionary to forget it and returns to ▽ with the okurigana joined. Any other key returns to ▼ and does nothing else. A candidate that another dictionary also offers comes back at the next lookup, without the place that learning gave it.
 - A mode change commits the candidate and switches.
 - Text input commits the candidate and is then handled as in the normal state.
+
+### Pasting
+
+`Paste` applies while composing, so that the application keeps its own paste otherwise. The pasted text loses its control characters, line breaks included, and a text that is empty after that changes nothing.
+
+- In ▽ the pending romaji is flushed and the text joins the reading as it is. It is ignored once an okurigana has started.
+- In ▼ the candidate is committed and the text follows it.
+- In the normal state the text is committed. Inside a registration this adds it to the word.
+- The question of `PurgeCandidate` takes the key as an answer other than `Y`.
 
 ### Registering
 
@@ -264,7 +278,7 @@ Tests feed key sequences to the engine without a frontend.
 - Step tables check the preedit and the committed text after every key.
 - A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
 
-`uyskk-repl` in `tools/` reads key sequences from standard input, one line at a time, and prints the input mode, the committed text, the preedit, the candidates, the selected annotation if present, and the keys passed through. State carries over between lines. It uses a small built-in dictionary when no files are specified.
+`uyskk-repl` in `tools/` reads key sequences from standard input, one line at a time, and prints the input mode, the committed text, the preedit, the candidates, the selected annotation if present, and the keys passed through. A token of the form `paste:TEXT` pastes the text. State carries over between lines. It uses a small built-in dictionary when no files are specified.
 
 ```sh
 cargo run -p uyskk-repl -- --dict SKK-JISYO.L --encoding shift_jis --dict personal.dic
@@ -282,7 +296,7 @@ The first implementation covers the five input modes, conversion with and withou
 | --- | --- |
 | Completion and narrowing | Sub-states of ▽, with a completion list in the snapshot |
 | Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
-| Paste and reconversion | Commands that carry text |
+| Reconversion | A command that carries text, as pasting does |
 | Abbrev mode, prefixes and suffixes, numeric conversion | New functions and lookup key forms |
 | Sticky conversion point | An entry in the conversion point table |
 | Deferred romaji rules for kana keyboards | A flag on a romaji rule |

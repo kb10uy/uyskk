@@ -19,6 +19,7 @@ pub enum Function {
     NextPage,
     PreviousPage,
     PurgeCandidate,
+    Paste,
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +69,7 @@ impl Default for Keymap {
             (KeyEvent::new(Key::PageUp), Function::PreviousPage),
             (KeyEvent::new(Key::Left), Function::PreviousPage),
             (KeyEvent::new(Key::Char('X')), Function::PurgeCandidate),
+            (KeyEvent::ctrl(Key::Char('v')), Function::Paste),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
@@ -91,6 +93,7 @@ mod tests {
             Some(Function::ToggleKana)
         );
         assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
+        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('v'))), Some(Function::Paste));
         assert_eq!(
             keymap.function(&KeyEvent::new(Key::Space)),
             Some(Function::NextCandidate)

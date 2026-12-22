@@ -622,6 +622,79 @@ fn exposes_the_registrations() {
     );
 }
 
+#[test]
+fn pastes_text_into_the_reading_and_the_word() {
+    let rows = [
+        ("K a", "漢字", "▽か漢字", ""),
+        ("K a n", "じ", "▽かんじ", ""),
+        ("O k u R", "る", "▽おく*r", ""),
+        ("K a n j i SPC", "です", "", "漢字です"),
+        ("K a n j i SPC X", "です", "▼漢字[削除?(Y/n)]", ""),
+        ("K a n j i SPC", "\r\n", "▼漢字", ""),
+        ("k", "x", "", "x"),
+        ("H o g e SPC", "補\r\n下\t", "[登録:ほげ]補下", ""),
+        ("H o g e SPC K a", "ん", "[登録:ほげ]▽かん", ""),
+        ("H o g e SPC K a n j i SPC", "x", "[登録:ほげ]漢字x", ""),
+        ("H o g e SPC l", "abc", "[登録:ほげ]abc", ""),
+        ("H o g e SPC F u g a SPC", "x", "[登録:ほげ][登録:ふが]x", ""),
+    ];
+    for (keys, text, expected, committed) in rows {
+        let mut engine = engine();
+        feed(&mut engine, keys);
+        let result = engine.paste(text);
+        assert!(result.consumed, "{keys}");
+        assert_eq!(
+            (preedit(&engine).as_str(), result.committed.as_str()),
+            (expected, committed),
+            "{keys}"
+        );
+    }
+    let mut engine = engine();
+    assert_eq!(engine.paste("abc"), ProcessResult::default());
+    assert_eq!(preedit(&engine), "");
+    feed(&mut engine, "H o g e SPC");
+    engine.paste("補下");
+    assert_eq!(feed(&mut engine, "RET"), "補下");
+}
+
+#[test]
+fn asks_for_the_clipboard_only_while_composing() {
+    let paste = parse_key_sequence("C-v").unwrap().remove(0);
+    let rows = [
+        ("", false),
+        ("l", false),
+        ("K a", true),
+        ("k", true),
+        ("K a n j i SPC", true),
+        ("K a n j i SPC X", false),
+        ("H o g e SPC", true),
+        ("H o g e SPC l", true),
+        ("H o g e SPC L", true),
+    ];
+    for (keys, expected) in rows {
+        let mut engine = engine();
+        feed(&mut engine, keys);
+        assert_eq!(engine.pastes(&paste), expected, "{keys}");
+        assert!(!engine.pastes(&parse_key_sequence("v").unwrap()[0]), "{keys}");
+        let before = preedit(&engine);
+        let result = engine.process_key(&paste);
+        assert_eq!(result.consumed, !keys.is_empty() && keys != "l", "{keys}");
+        assert_eq!(result.committed, "", "{keys}");
+        if expected {
+            assert_eq!(preedit(&engine), before, "{keys}");
+        }
+    }
+}
+
+#[test]
+fn learns_the_candidate_that_a_paste_commits() {
+    let dictionary = Arc::new(Learning::default());
+    let mut engine = engine_with(dictionary.clone());
+    feed(&mut engine, "K a n j i SPC SPC");
+    assert_eq!(engine.paste("です").committed, "感じです");
+    assert_eq!(*dictionary.learned.lock().unwrap(), ["かんじ 感じ"]);
+}
+
 #[derive(Default)]
 struct Learning {
     learned: Mutex<Vec<String>>,
@@ -799,7 +872,7 @@ fn commits_even_when_learning_fails() {
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(
         "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
-         C-q C-j C-g C-h C-m C-c A-x RET SPC S-SPC DEL ESC TAB Left Delete Y",
+         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB Left Delete Y",
     )
     .unwrap();
     let mut engine = engine();

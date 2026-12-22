@@ -263,11 +263,43 @@ impl Engine {
                 }
             }
         }
+        self.deliver(depth, &mut result);
+        result
+    }
+
+    pub fn pastes(&self, key: &KeyEvent) -> bool {
+        matches!(self.dispatch(key), Dispatch::Run(Command::Function(Function::Paste)))
+    }
+
+    pub fn paste(&mut self, text: &str) -> ProcessResult {
+        let mut result = ProcessResult {
+            consumed: self.is_composing(),
+            ..Default::default()
+        };
+        let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if !result.consumed || text.is_empty() {
+            return result;
+        }
+        match &mut self.state {
+            State::Composing(composing) if composing.okuri.is_none() => {
+                composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
+                composing.reading.push_str(&text);
+            }
+            State::Composing(_) | State::Purging(_) => {}
+            State::Normal | State::Selecting(_) => {
+                self.commit(self.mode, &mut result);
+                result.committed.push_str(&text);
+            }
+        }
+        self.deliver(self.registrations.len(), &mut result);
+        result
+    }
+
+    fn deliver(&mut self, depth: usize, result: &mut ProcessResult) {
         let depth = depth.min(self.registrations.len());
         if let Some(registration) = depth.checked_sub(1).and_then(|outer| self.registrations.get_mut(outer)) {
             registration.text.push_str(&mem::take(&mut result.committed));
         }
-        result
     }
 
     pub fn snapshot(&self) -> Snapshot<'_> {
@@ -355,7 +387,9 @@ impl Engine {
             let registering = !self.registrations.is_empty();
             return match (function, text) {
                 (Some(Function::Commit), _) => Dispatch::Run(Command::Function(Function::Commit)),
-                (Some(function @ (Function::Enter | Function::Cancel | Function::Backspace)), _) if registering => {
+                (Some(function @ (Function::Enter | Function::Cancel | Function::Backspace | Function::Paste)), _)
+                    if registering =>
+                {
                     Dispatch::Run(Command::Function(function))
                 }
                 (_, Some(ch))
@@ -415,7 +449,7 @@ impl Engine {
             | Function::DirectMode
             | Function::FullwidthAsciiMode
             | Function::Commit => true,
-            Function::Enter | Function::Cancel | Function::Backspace => self.is_composing(),
+            Function::Enter | Function::Cancel | Function::Backspace | Function::Paste => self.is_composing(),
             Function::NextCandidate => !matches!(self.state, State::Normal),
             Function::PreviousCandidate
             | Function::NextRow
@@ -494,6 +528,7 @@ impl Engine {
                     self.state = State::Purging(selecting);
                 }
             }
+            Function::Paste => {}
         }
     }
 
