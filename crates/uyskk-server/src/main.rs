@@ -12,7 +12,10 @@ fn run() -> std::io::Result<std::convert::Infallible> {
 
     use uyskk_protocol::pipe::{self, Listener};
 
-    use crate::settings::{Directories, Settings};
+    use crate::{
+        learning::Loading,
+        settings::{Directories, Settings},
+    };
 
     const SAVE_DELAY: Duration = Duration::from_secs(2);
 
@@ -25,15 +28,20 @@ fn run() -> std::io::Result<std::convert::Infallible> {
         eprintln!("uyskk-server: {}: {error}", path.display());
         Settings::default()
     });
-    let dictionaries = learning::open(&settings, &directories, SAVE_DELAY, |warning| {
-        eprintln!("uyskk-server: {warning}");
+    let frontend = Arc::new(settings.frontend());
+    let dictionaries = Arc::new(Loading::default());
+    let loading = Arc::clone(&dictionaries);
+    thread::spawn(move || {
+        loading.finish(learning::open(&settings, &directories, SAVE_DELAY, |warning| {
+            eprintln!("uyskk-server: {warning}");
+        }));
     });
-    let dictionaries = Arc::new(dictionaries);
     loop {
         let stream = listener.accept()?;
         let dictionaries = Arc::clone(&dictionaries);
+        let frontend = Arc::clone(&frontend);
         thread::spawn(move || {
-            let _ = serve::serve(&stream, &stream, &*dictionaries);
+            let _ = serve::serve(&stream, &stream, &*dictionaries, &frontend);
         });
     }
 }

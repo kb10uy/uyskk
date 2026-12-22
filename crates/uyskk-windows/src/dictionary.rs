@@ -1,21 +1,27 @@
 use std::{
     io::{self, ErrorKind},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_protocol::{
-    Request, Response,
+    FrontendSettings, Request, Response,
     pipe::{self, Client},
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
+#[derive(Default)]
+struct Link {
+    client: Option<Client>,
+    settings: Option<FrontendSettings>,
+}
+
 pub struct ServerDictionary {
     name: Result<String, DictionaryError>,
-    client: Mutex<Option<Client>>,
+    link: Mutex<Link>,
 }
 
 impl ServerDictionary {
@@ -26,8 +32,22 @@ impl ServerDictionary {
     fn named(name: io::Result<String>) -> Self {
         Self {
             name: name.map_err(failure),
-            client: Mutex::new(None),
+            link: Mutex::default(),
         }
+    }
+
+    pub fn connect(&self) {
+        if let Ok(name) = &self.name {
+            let _ = client(name, &mut self.link());
+        }
+    }
+
+    pub fn take_settings(&self) -> Option<FrontendSettings> {
+        self.link().settings.take()
+    }
+
+    fn link(&self) -> MutexGuard<'_, Link> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -41,29 +61,37 @@ fn failure(error: io::Error) -> DictionaryError {
     DictionaryError::new(format!("dictionary server: {error}"))
 }
 
-fn ask(name: &str, client: &mut Option<Client>, request: &Request) -> io::Result<Response> {
-    let client = match client {
-        Some(client) => client,
-        None => client.insert(Client::connect(name, CONNECT_TIMEOUT)?),
-    };
-    client.request(request, REQUEST_TIMEOUT)
+fn client<'a>(name: &str, link: &'a mut Link) -> io::Result<&'a mut Client> {
+    if link.client.is_none() {
+        let mut client = Client::connect(name, CONNECT_TIMEOUT)?;
+        match client.request(&Request::Settings, REQUEST_TIMEOUT)? {
+            Response::Settings(settings) => link.settings = Some(settings),
+            _ => return Err(io::Error::new(ErrorKind::InvalidData, "unexpected response")),
+        }
+        link.client = Some(client);
+    }
+    link.client.as_mut().ok_or_else(|| ErrorKind::NotConnected.into())
+}
+
+fn ask(name: &str, link: &mut Link, request: &Request) -> io::Result<Response> {
+    client(name, link)?.request(request, REQUEST_TIMEOUT)
 }
 
 impl ServerDictionary {
     fn exchange(&self, request: &Request) -> Result<Response, DictionaryError> {
         let name = self.name.as_ref().map_err(Clone::clone)?;
-        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
-        let reused = client.is_some();
-        let mut answer = ask(name, &mut client, request);
+        let mut link = self.link();
+        let reused = link.client.is_some();
+        let mut answer = ask(name, &mut link, request);
         if reused && answer.as_ref().is_err_and(|error| error.kind() != ErrorKind::TimedOut) {
-            *client = None;
-            answer = ask(name, &mut client, request);
+            link.client = None;
+            answer = ask(name, &mut link, request);
         }
         match answer {
             Ok(Response::Error(message)) => Err(DictionaryError::new(message)),
             Ok(response) => Ok(response),
             Err(error) => {
-                *client = None;
+                link.client = None;
                 Err(failure(error))
             }
         }
@@ -77,7 +105,7 @@ impl ServerDictionary {
     }
 
     fn unexpected(&self) -> DictionaryError {
-        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.link().client = None;
         DictionaryError::new("dictionary server: unexpected response")
     }
 }
@@ -124,12 +152,22 @@ mod tests {
         format!(r"\\.\pipe\uyskk-windows-test-{}-{number}", process::id())
     }
 
+    fn settings() -> FrontendSettings {
+        FrontendSettings {
+            inline: 2,
+            page_size: 5,
+            labels: vec!["12345".to_owned()],
+            chip_on_focus: false,
+        }
+    }
+
     fn answer(stream: &mut File, respond: &impl Fn(&str) -> Response) -> io::Result<()> {
         let response = match Request::decode(&read_frame(stream)?)? {
             Request::Hello { .. } => Response::Hello { version: VERSION },
             Request::Lookup(lookup) => respond(&lookup.stem),
             Request::Learn { key, text } => respond(&format!("{} {text}", key.stem)),
             Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
+            Request::Settings => Response::Settings(settings()),
         };
         write_frame(stream, &response.encode())
     }
@@ -143,7 +181,7 @@ mod tests {
         thread::spawn(move || {
             for lookups in lookups_per_connection {
                 let mut stream = listener.accept().unwrap();
-                for _ in 0..=*lookups {
+                for _ in 0..lookups + 2 {
                     answer(&mut stream, &respond).unwrap();
                 }
             }
@@ -200,6 +238,24 @@ mod tests {
             dictionary.learn(&key, &Candidate::new("幹事")),
             Err(DictionaryError::new("dictionary server: unexpected response"))
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn hands_over_the_settings_once_for_every_connection() {
+        let name = unique_name();
+        let dictionary = ServerDictionary::named(Ok(name.clone()));
+        dictionary.connect();
+        assert_eq!(dictionary.take_settings(), None);
+        let server = serve(&name, &[1, 0], |_| Response::Done);
+        dictionary.connect();
+        dictionary.connect();
+        assert_eq!(dictionary.take_settings(), Some(settings()));
+        assert_eq!(dictionary.take_settings(), None);
+        assert!(lookup(&dictionary, "a").is_err());
+        assert_eq!(dictionary.take_settings(), None);
+        dictionary.connect();
+        assert_eq!(dictionary.take_settings(), Some(settings()));
         server.join().unwrap();
     }
 

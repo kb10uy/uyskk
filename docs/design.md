@@ -111,6 +111,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
 - A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
+- A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list and whether the mode chip appears on focus. A later setting adds a field and a protocol version.
 - Reloading will be a new kind.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
@@ -121,7 +122,9 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 
 The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installer will also start the server at logon, which covers sandboxed applications opened first.
 
-The server binds the pipe before it loads the dictionaries, so a second server exits at once. Lookups that arrive while it loads time out. It reports a malformed `config.toml` and unreadable dictionaries on standard error and serves what it could load. It reads the configuration only when it starts.
+The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` next and then accepts connections while the dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long. The server reports a malformed `config.toml` and unreadable dictionaries on standard error and serves what it could load. A malformed `config.toml` counts as an empty one. The server reads the configuration only when it starts.
+
+A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to, and a restarted server brings new ones with the next connection. The text service connects when it is activated and when a context or the thread gains focus, if it is not connected, and otherwise with the first lookup. Until the settings arrive it uses the defaults. It applies them to the engine between keys, without resetting it.
 
 The server has no request to stop it, since any client could send one. The deploy script stops the process. Stopping will need care once the server writes a personal dictionary.
 
@@ -203,7 +206,7 @@ The mode chip appears beside the caret.
 - It shows the glyph alone, 16 DIP in a 28 DIP square, whatever the font size of the application.
 - Modes that consume keys are filled with the highlight color of the system, like the selected candidate. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
 - It sits below the left edge of the caret with a 4 DIP gap, or above when there is no room.
-- It appears on every mode change. It also appears when a context or the thread gains focus, which is on by default and will become a setting.
+- It appears on every mode change. It also appears when a context or the thread gains focus, unless `config.toml` turns that off.
 - It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session. The chip is not shown when the application does not report it.
 - It is not animated and passes mouse input through to the application.
 
@@ -253,7 +256,19 @@ path = "C:/dictionaries/SKK-JISYO.L"
 encoding = "euc-jp"
 ```
 
-On Windows the server reads `config.toml`. The DLL does not read files, because it also runs in sandboxed applications.
+The candidate list and the mode chip are settings of the frontend. The values below are the defaults, and the fields of the candidate list are those of the engine.
+
+```toml
+[candidate_list]
+inline = 4
+page_size = 7
+labels = ["asdfjkl", "1234567"]
+
+[mode_chip]
+on_focus = true
+```
+
+On Windows the server reads `config.toml`. The DLL does not read files, because it also runs in sandboxed applications, and gets its settings from the server.
 
 ### Development sequence
 

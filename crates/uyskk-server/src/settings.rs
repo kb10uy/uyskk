@@ -6,13 +6,48 @@ use std::{
 
 use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
+use uyskk_core::CandidateList;
 use uyskk_dictionary::{DictionaryStack, SkkDictionary};
+use uyskk_protocol::FrontendSettings;
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Settings {
-    #[serde(default)]
     pub dictionaries: Vec<DictionaryFile>,
     pub personal_dictionary: Option<PersonalFile>,
+    pub candidate_list: CandidateListSettings,
+    pub mode_chip: ModeChipSettings,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CandidateListSettings {
+    pub inline: u32,
+    pub page_size: u32,
+    pub labels: Vec<String>,
+}
+
+impl Default for CandidateListSettings {
+    fn default() -> Self {
+        let list = CandidateList::default();
+        Self {
+            inline: list.inline as u32,
+            page_size: list.page_size as u32,
+            labels: list.labels,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ModeChipSettings {
+    pub on_focus: bool,
+}
+
+impl Default for ModeChipSettings {
+    fn default() -> Self {
+        Self { on_focus: true }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -47,6 +82,15 @@ impl Settings {
             Ok(text) => toml::from_str(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
+        }
+    }
+
+    pub fn frontend(&self) -> FrontendSettings {
+        FrontendSettings {
+            inline: self.candidate_list.inline,
+            page_size: self.candidate_list.page_size,
+            labels: self.candidate_list.labels.clone(),
+            chip_on_focus: self.mode_chip.on_focus,
         }
     }
 
@@ -138,6 +182,39 @@ mod tests {
     }
 
     #[test]
+    fn frontend_settings_default_to_those_of_the_engine() {
+        let directory = scratch("frontend");
+        let defaults = FrontendSettings {
+            inline: 4,
+            page_size: 7,
+            labels: vec!["asdfjkl".to_owned(), "1234567".to_owned()],
+            chip_on_focus: true,
+        };
+        assert_eq!(Settings::load(&directory).unwrap().frontend(), defaults);
+        fs::write(directory.join("config.toml"), "[candidate_list]\ninline = 0\n").unwrap();
+        let expected = FrontendSettings { inline: 0, ..defaults };
+        assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
+        let text = concat!(
+            "[candidate_list]\n",
+            "page_size = 9\n",
+            "labels = [\"123456789\"]\n",
+            "[mode_chip]\n",
+            "on_focus = false\n",
+        );
+        fs::write(directory.join("config.toml"), text).unwrap();
+        let expected = FrontendSettings {
+            inline: 4,
+            page_size: 9,
+            labels: vec!["123456789".to_owned()],
+            chip_on_focus: false,
+        };
+        assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
+        fs::write(directory.join("config.toml"), "[candidate_list]\ninline = -1\n").unwrap();
+        assert_eq!(Settings::load(&directory).unwrap_err().kind(), ErrorKind::InvalidData);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn a_malformed_file_is_an_error() {
         let directory = scratch("malformed");
         fs::write(directory.join("config.toml"), "[[dictionaries]]\nencoding = 1\n").unwrap();
@@ -157,7 +234,7 @@ mod tests {
                 file("absent.utf8".into()),
                 file(directory.join("personal.utf8")),
             ],
-            personal_dictionary: None,
+            ..Settings::default()
         };
         let mut warnings = Vec::new();
         let stack = settings.open_dictionaries(&directory, |warning| warnings.push(warning));

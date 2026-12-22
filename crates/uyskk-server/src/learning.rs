@@ -1,7 +1,7 @@
 use std::{
     io,
     sync::{
-        Arc,
+        Arc, OnceLock,
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -32,6 +32,29 @@ pub fn open(settings: &Settings, directories: &Directories, save_delay: Duration
         }
     }
     dictionaries
+}
+
+#[derive(Default)]
+pub struct Loading(OnceLock<DictionaryStack>);
+
+impl Loading {
+    pub fn finish(&self, dictionaries: DictionaryStack) {
+        let _ = self.0.set(dictionaries);
+    }
+}
+
+impl Dictionary for Loading {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        self.0.wait().lookup(key)
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.0.wait().learn(key, candidate)
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.0.wait().forget(key, candidate)
+    }
 }
 
 /// The personal dictionary, saved once it has been left alone for a while.
@@ -221,6 +244,20 @@ mod tests {
         drop(dictionaries);
         assert_eq!(fs::read(directory.join("personal.dic")).unwrap(), [b'a', 0x80, 0x80]);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn requests_wait_until_the_dictionaries_are_loaded() {
+        let loading = Arc::new(Loading::default());
+        let asking = Arc::clone(&loading);
+        let asked = thread::spawn(move || texts(&*asking, "かんじ"));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!asked.is_finished());
+        let mut dictionaries = DictionaryStack::default();
+        dictionaries.push(PersonalDictionary::default());
+        dictionaries.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        loading.finish(dictionaries);
+        assert_eq!(asked.join().unwrap(), ["漢字"]);
     }
 
     #[test]

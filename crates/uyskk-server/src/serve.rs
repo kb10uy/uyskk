@@ -1,9 +1,14 @@
 use std::io::{self, Read, Write};
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError};
-use uyskk_protocol::{Request, Response, VERSION, read_frame, write_frame};
+use uyskk_protocol::{FrontendSettings, Request, Response, VERSION, read_frame, write_frame};
 
-pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dictionary) -> io::Result<()> {
+pub fn serve(
+    mut reader: impl Read,
+    mut writer: impl Write,
+    dictionary: &dyn Dictionary,
+    settings: &FrontendSettings,
+) -> io::Result<()> {
     loop {
         let response = match Request::decode(&read_frame(&mut reader)?)? {
             Request::Hello { version } => Response::Hello {
@@ -15,6 +20,7 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, dictionary: &dyn Dic
             },
             Request::Learn { key, text } => done(dictionary.learn(&key.key(), &Candidate::new(text))),
             Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
+            Request::Settings => Response::Settings(settings.clone()),
         };
         write_frame(&mut writer, &response.encode())?;
     }
@@ -94,13 +100,22 @@ mod tests {
         })
     }
 
+    fn settings() -> FrontendSettings {
+        FrontendSettings {
+            inline: 2,
+            page_size: 5,
+            labels: vec!["12345".to_owned()],
+            chip_on_focus: false,
+        }
+    }
+
     fn answers(requests: &[Request], dictionary: &dyn Dictionary) -> (Vec<Response>, io::Error) {
         let mut input = Vec::new();
         for request in requests {
             write_frame(&mut input, &request.encode()).unwrap();
         }
         let mut output = Vec::new();
-        let error = serve(input.as_slice(), &mut output, dictionary).unwrap_err();
+        let error = serve(input.as_slice(), &mut output, dictionary, &settings()).unwrap_err();
         let mut reader = output.as_slice();
         let mut responses = Vec::new();
         while !reader.is_empty() {
@@ -140,6 +155,12 @@ mod tests {
     }
 
     #[test]
+    fn answers_with_the_settings_of_the_frontend() {
+        let (responses, _) = answers(&[Request::Settings], &MemoryDictionary::new());
+        assert_eq!(responses, [Response::Settings(settings())]);
+    }
+
+    #[test]
     fn answers_with_the_highest_version_both_sides_speak() {
         let requests = [1, VERSION, VERSION + 1].map(|version| Request::Hello { version });
         let (responses, _) = answers(&requests, &MemoryDictionary::new());
@@ -172,7 +193,7 @@ mod tests {
         write_frame(&mut input, &[0xff]).unwrap();
         write_frame(&mut input, &lookup("かんじ", None).encode()).unwrap();
         let mut output = Vec::new();
-        let error = serve(input.as_slice(), &mut output, &MemoryDictionary::new()).unwrap_err();
+        let error = serve(input.as_slice(), &mut output, &MemoryDictionary::new(), &settings()).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(output.is_empty());
     }

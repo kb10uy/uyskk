@@ -2,13 +2,14 @@ use std::io::{self, ErrorKind, Read, Write};
 
 use uyskk_core::{Candidate, LookupKey, Okuri};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
 const LOOKUP: u8 = 2;
 const LEARN: u8 = 3;
 const FORGET: u8 = 4;
+const SETTINGS: u8 = 5;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
@@ -50,11 +51,20 @@ impl From<&LookupKey<'_>> for Lookup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontendSettings {
+    pub inline: u32,
+    pub page_size: u32,
+    pub labels: Vec<String>,
+    pub chip_on_focus: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Hello { version: u32 },
     Lookup(Lookup),
     Learn { key: Lookup, text: String },
     Forget { key: Lookup, text: String },
+    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +73,7 @@ pub enum Response {
     Candidates(Vec<Candidate>),
     Error(String),
     Done,
+    Settings(FrontendSettings),
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -112,11 +123,18 @@ impl<'a> Fields<'a> {
         Ok(text.to_owned())
     }
 
-    fn optional<T>(&mut self, read: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<Option<T>> {
+    fn flag(&mut self) -> io::Result<bool> {
         match self.u8()? {
-            0 => Ok(None),
-            1 => read(self).map(Some),
-            _ => Err(invalid("invalid presence flag")),
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(invalid("invalid flag")),
+        }
+    }
+
+    fn optional<T>(&mut self, read: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<Option<T>> {
+        match self.flag()? {
+            false => Ok(None),
+            true => read(self).map(Some),
         }
     }
 
@@ -171,6 +189,7 @@ impl Request {
                 put_lookup(&mut body, key);
                 put_text(&mut body, text);
             }
+            Self::Settings => body.push(SETTINGS),
         }
         body
     }
@@ -188,6 +207,7 @@ impl Request {
                 key: fields.lookup()?,
                 text: fields.text()?,
             },
+            SETTINGS => Self::Settings,
             _ => return Err(invalid("unknown request")),
         };
         fields.finish(request)
@@ -215,6 +235,16 @@ impl Response {
                 put_text(&mut body, message);
             }
             Self::Done => body.push(DONE),
+            Self::Settings(settings) => {
+                body.push(SETTINGS);
+                put_u32(&mut body, settings.inline);
+                put_u32(&mut body, settings.page_size);
+                put_u32(&mut body, settings.labels.len() as u32);
+                for labels in &settings.labels {
+                    put_text(&mut body, labels);
+                }
+                body.push(settings.chip_on_focus.into());
+            }
         }
         body
     }
@@ -236,6 +266,12 @@ impl Response {
             }
             ERROR => Self::Error(fields.text()?),
             DONE => Self::Done,
+            SETTINGS => Self::Settings(FrontendSettings {
+                inline: fields.u32()?,
+                page_size: fields.u32()?,
+                labels: (0..fields.u32()?).map(|_| fields.text()).collect::<io::Result<_>>()?,
+                chip_on_focus: fields.flag()?,
+            }),
             _ => return Err(invalid("unknown response")),
         };
         fields.finish(response)
@@ -302,6 +338,7 @@ mod tests {
                 },
                 text: "感じ".to_owned(),
             },
+            Request::Settings,
         ];
         for request in requests {
             assert_eq!(Request::decode(&request.encode()).unwrap(), request);
@@ -320,6 +357,18 @@ mod tests {
             Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new("")]),
             Response::Error("辞書を読めません".to_owned()),
             Response::Done,
+            Response::Settings(FrontendSettings {
+                inline: 0,
+                page_size: 9,
+                labels: vec!["あいう".to_owned(), String::new()],
+                chip_on_focus: true,
+            }),
+            Response::Settings(FrontendSettings {
+                inline: 4,
+                page_size: 7,
+                labels: Vec::new(),
+                chip_on_focus: false,
+            }),
         ];
         for response in responses {
             assert_eq!(Response::decode(&response.encode()).unwrap(), response);
