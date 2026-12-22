@@ -395,7 +395,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnTestKeyDown(&self, _context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
             let engine = self.state.get().engine.borrow();
-            let consumed = key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key));
+            let consumed = key::mode_switch(wparam, engine.snapshot().mode).is_some()
+                || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key));
             Ok(consumed.into())
         })
     }
@@ -406,6 +407,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyDown(&self, context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
+            if let Some(mode) = key::mode_switch(wparam, self.mode()) {
+                self.switch_mode(mode, context.as_ref());
+                return Ok(true.into());
+            }
             let Some(key) = key::from_message(wparam, lparam) else {
                 return Ok(false.into());
             };

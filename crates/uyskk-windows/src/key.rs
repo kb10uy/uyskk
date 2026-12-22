@@ -1,12 +1,14 @@
-use uyskk_core::{Key, KeyEvent, Modifiers};
+use uyskk_core::{InputMode, Key, KeyEvent, Modifiers};
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::Input::KeyboardAndMouse::{
         GetKeyboardState, ToUnicode, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-        VK_LCONTROL, VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
-        VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+        VK_IME_OFF, VK_IME_ON, VK_KANJI, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT, VK_OEM_AUTO, VK_OEM_ENLW,
+        VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     },
 };
+
+use crate::mode;
 
 const PRESSED: u8 = 0x80;
 const KEEP_KEYBOARD_STATE: u32 = 4;
@@ -15,6 +17,16 @@ pub fn from_message(wparam: WPARAM, lparam: LPARAM) -> Option<KeyEvent> {
     let mut state = [0; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
     translate(VIRTUAL_KEY(wparam.0 as u16), (lparam.0 >> 16) as u32 & 0xff, &state)
+}
+
+pub fn mode_switch(wparam: WPARAM, current: InputMode) -> Option<InputMode> {
+    match VIRTUAL_KEY(wparam.0 as u16) {
+        VK_KANJI | VK_OEM_AUTO | VK_OEM_ENLW => Some(mode::toggled(current)),
+        VK_IME_ON if mode::consumes_keys(current) => Some(current),
+        VK_IME_ON => Some(InputMode::Hiragana),
+        VK_IME_OFF => Some(InputMode::Direct),
+        _ => None,
+    }
 }
 
 fn translate(key: VIRTUAL_KEY, scan_code: u32, state: &[u8; 256]) -> Option<KeyEvent> {
@@ -107,5 +119,18 @@ mod tests {
     fn keys_without_a_character_are_not_events() {
         assert_eq!(translate(VK_SHIFT, 0, &state(&[VK_SHIFT])), None);
         assert_eq!(translate(VK_F1, 0, &state(&[])), None);
+    }
+
+    #[test]
+    fn ime_keys_switch_the_mode() {
+        let switch = |key: VIRTUAL_KEY, mode| mode_switch(WPARAM(usize::from(key.0)), mode);
+        for key in [VK_KANJI, VK_OEM_AUTO, VK_OEM_ENLW] {
+            assert_eq!(switch(key, InputMode::Direct), Some(InputMode::Hiragana));
+            assert_eq!(switch(key, InputMode::Katakana), Some(InputMode::Direct));
+        }
+        assert_eq!(switch(VK_IME_ON, InputMode::Direct), Some(InputMode::Hiragana));
+        assert_eq!(switch(VK_IME_ON, InputMode::Katakana), Some(InputMode::Katakana));
+        assert_eq!(switch(VK_IME_OFF, InputMode::Katakana), Some(InputMode::Direct));
+        assert_eq!(switch(VK_A, InputMode::Direct), None);
     }
 }

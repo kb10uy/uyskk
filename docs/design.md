@@ -99,6 +99,7 @@ A text service lives on one thread, and TSF calls it only there. It owns one eng
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
 - The preedit is the text the engine renders, including `▽` and `▼`. It carries a display attribute that asks the application for a dotted underline in its own colors.
 - Keys that are neither characters nor named keys of the engine, such as function keys, are never consumed.
+- The 半角/全角 key, as `VK_KANJI`, `VK_OEM_AUTO`, or `VK_OEM_ENLW`, switches direct mode to hiragana and any other mode to direct. `VK_IME_ON` leaves direct mode for hiragana, and `VK_IME_OFF` selects direct mode. The service handles these keys itself, before the engine.
 - When the application ends the composition, the service resets the engine and removes the preedit from the document.
 
 Until the resident process exists, the service looks words up in a few built-in entries.
