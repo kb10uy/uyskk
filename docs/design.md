@@ -119,16 +119,17 @@ Applications that draw candidates themselves will receive them through `ITfCandi
 
 #### Candidate window
 
-The first four candidates appear only in the preedit. From the fifth, the window lists candidates in pages of seven that start at the fifth candidate. The number of candidates shown before the window will become a setting.
+The first four candidates appear only in the preedit. From the fifth, the window lists candidates in pages of seven that start at the fifth candidate. The engine decides the page and the labels from its candidate list settings, and the window draws what the snapshot says.
 
 - Rows are 28 DIP high, with the candidate at 16 DIP and its annotation to the right at 13 DIP.
 - The window is as wide as its widest row, up to 320 DIP. Annotations that do not fit end in an ellipsis. A candidate is never cut, so a long one widens the window past the limit.
+- Each row starts with its label at 12 DIP, shown in uppercase for letters. A candidate list without labels has no label column.
 - A footer shows the position of the selected candidate among all candidates.
 - The surface follows the light or dark setting for applications. The selected row uses the highlight colors of the system.
 - The window sits 4 DIP below the left edge of the preedit. Until the application has laid out the new text, it stays where it was, or hidden if it was not shown.
 - The window passes mouse input through to the application and hides when the thread loses the focus.
 
-Selecting a candidate by a key such as `a` or `1`, moving a page at a time, and clicking a row need engine support and are left for later.
+A label key commits the candidate on its row. Space and the down key move the selection forward, `x` and the up key move it back, and the page keys and the left and right keys move a page at a time. Clicking a row is left for later.
 
 #### Input mode display
 

@@ -14,6 +14,8 @@ pub enum Function {
     Backspace,
     NextCandidate,
     PreviousCandidate,
+    NextPage,
+    PreviousPage,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,12 @@ impl Default for Keymap {
             (KeyEvent::ctrl(Key::Char('h')), Function::Backspace),
             (KeyEvent::new(Key::Space), Function::NextCandidate),
             (KeyEvent::new(Key::Char('x')), Function::PreviousCandidate),
+            (KeyEvent::new(Key::Down), Function::NextCandidate),
+            (KeyEvent::new(Key::Up), Function::PreviousCandidate),
+            (KeyEvent::new(Key::PageDown), Function::NextPage),
+            (KeyEvent::new(Key::Right), Function::NextPage),
+            (KeyEvent::new(Key::PageUp), Function::PreviousPage),
+            (KeyEvent::new(Key::Left), Function::PreviousPage),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))

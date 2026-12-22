@@ -2,7 +2,7 @@
 fn main() -> windows::core::Result<()> {
     use std::{env, rc::Rc};
 
-    use uyskk_core::{Candidate, Candidates};
+    use uyskk_core::{Candidate, CandidateList, Candidates};
     use uyskk_windows::{candidate_window::CandidateWindow, candidates::Page, drawing::Factories};
     use windows::Win32::{
         Foundation::RECT,
@@ -43,9 +43,12 @@ fn main() -> windows::core::Result<()> {
         })
         .collect();
     let selected = selected.min(items.len() - 1);
+    let list = CandidateList::default();
     let Some(page) = Page::new(&Candidates {
         items: &items,
         selected,
+        page: list.page(selected, items.len()),
+        labels: &list.labels[0],
     }) else {
         println!("candidate {selected} is shown without the window");
         return Ok(());

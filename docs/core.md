@@ -20,7 +20,7 @@ impl Engine {
 Results of one operation and the current state are separate.
 
 - `ProcessResult` is what one key press caused: whether the key was consumed, the committed text, and a dictionary error if a lookup failed. A frontend inserts the committed text exactly once.
-- `Snapshot` is the current state: the input mode, the preedit, and the candidate list while one is being selected. A frontend may take a snapshot at any time to redraw.
+- `Snapshot` is the current state: the input mode, the preedit, and the candidates while one is being selected, with the page that a candidate list shows and the labels of its rows. A frontend may take a snapshot at any time to redraw.
 
 Committed text and a non-empty preedit can appear after the same key. Typing the next word while a candidate is selected commits the candidate and starts new input.
 
@@ -79,11 +79,12 @@ Direct mode leaves everything else to the application, including shortcuts, so t
 
 ### Resolution order in kana modes
 
-1. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
-2. If the key is bound to a function that applies in the current state, it is that function.
-3. If the key is a character, it is text input.
-4. Space is text input while composing.
-5. Otherwise the key is ignored while composing and passed through if not.
+1. If a page of the candidate list is shown and the key is a character that labels a row, it selects the candidate on that row. A label without a row on the page is ignored. On a page, `l` is a label and does not switch to direct mode.
+2. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
+3. If the key is bound to a function that applies in the current state, it is that function.
+4. If the key is a character, it is text input.
+5. Space is text input while composing.
+6. Otherwise the key is ignored while composing and passed through if not.
 
 Functions apply as follows.
 
@@ -97,8 +98,10 @@ Functions apply as follows.
 | `Enter` | `RET`, `C-m` | While composing |
 | `Cancel` | `C-g`, `ESC` | While composing |
 | `Backspace` | `DEL`, `C-h` | While composing |
-| `NextCandidate` | `SPC` | In ▽ and ▼ |
-| `PreviousCandidate` | `x` | In ▼ |
+| `NextCandidate` | `SPC`, `Down` | In ▽ and ▼ |
+| `PreviousCandidate` | `x`, `Up` | In ▼ |
+| `NextPage` | `PageDown`, `Right` | In ▼ |
+| `PreviousPage` | `PageUp`, `Left` | In ▼ |
 
 ### Conversion points
 
@@ -150,6 +153,9 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 
 - `NextCandidate` moves forward and stops at the last candidate.
 - `PreviousCandidate` moves back. At the first candidate it returns to ▽.
+- `NextPage` moves to the first candidate of the next page, or of the first page while no page is shown. It stops at the last page.
+- `PreviousPage` moves to the first candidate of the previous page. On the first page it moves to the last candidate before the list.
+- A label commits the candidate on its row with its okurigana.
 - `Cancel` returns to ▽. The okurigana joins the reading.
 - `Commit` and `Enter` commit the candidate with its okurigana.
 - `Backspace` commits the candidate without its last character.
@@ -196,7 +202,17 @@ pub struct Okuri<'a> {
 
 ## Configuration data
 
-`Config` holds the romaji table and the keymap. Both are data with built-in defaults. Loading them from files is outside the core.
+`Config` holds the romaji table, the keymap, and the candidate list. All are data with built-in defaults. Loading them from files is outside the core.
+
+The candidate list says how a frontend lists candidates, because labels and pages are meaningful only against the rows on screen.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `inline` | 4 | The number of candidates shown one at a time before the list |
+| `page_size` | 7 | The number of rows on a page |
+| `labels` | `asdfjkl`, `1234567` | Label sets. The character at a position in any set selects the row at that position. The first set is the one shown |
+
+Pages are fixed: the first starts at the candidate after the inline ones, whichever candidate is selected.
 
 Behavior switches will be fields of `Config` read at the transition they affect. CorvusSKK's behavior settings are the list of candidates for such switches.
 
@@ -232,7 +248,7 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, candidate movement, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, candidate movement and selection by label, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |

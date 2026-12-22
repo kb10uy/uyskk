@@ -1,4 +1,4 @@
-use std::{fmt, mem, sync::Arc};
+use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crate::{
     config::Config,
@@ -70,10 +70,12 @@ impl fmt::Display for Preedit {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidates<'a> {
     pub items: &'a [Candidate],
     pub selected: usize,
+    pub page: Option<Range<usize>>,
+    pub labels: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +140,7 @@ enum State {
 enum Command {
     Function(Function),
     Input { ch: char, point: bool },
+    Select(usize),
 }
 
 enum Dispatch {
@@ -179,6 +182,7 @@ impl Engine {
                 match command {
                     Command::Function(function) => self.run(function, &mut result),
                     Command::Input { ch, point } => self.input(ch, point, &mut result),
+                    Command::Select(index) => self.select(index, &mut result),
                 }
             }
         }
@@ -206,10 +210,7 @@ impl Engine {
                     candidate: selecting.candidates[selecting.index].text.clone(),
                     okuri: self.mode.kana(selecting.source.okuri_kana()),
                 },
-                Some(Candidates {
-                    items: &selecting.candidates,
-                    selected: selecting.index,
-                }),
+                Some(self.candidates(selecting)),
             ),
         };
         Snapshot {
@@ -227,6 +228,16 @@ impl Engine {
     pub fn reset(&mut self) {
         self.state = State::Normal;
         self.pending.clear();
+    }
+
+    fn candidates<'a>(&'a self, selecting: &'a Selecting) -> Candidates<'a> {
+        let list = &self.config.candidate_list;
+        Candidates {
+            items: &selecting.candidates,
+            selected: selecting.index,
+            page: list.page(selecting.index, selecting.candidates.len()),
+            labels: list.labels.first().map_or("", String::as_str),
+        }
     }
 
     fn is_composing(&self) -> bool {
@@ -251,6 +262,16 @@ impl Engine {
                 };
             }
             InputMode::Hiragana | InputMode::Katakana | InputMode::HalfwidthKatakana => {}
+        }
+
+        if let State::Selecting(selecting) = &self.state
+            && let Some(page) = self.candidates(selecting).page
+            && let Some(row) = text.and_then(|ch| self.config.candidate_list.row(ch))
+        {
+            return match page.start + row {
+                index if index < page.end => Dispatch::Run(Command::Select(index)),
+                _ => Dispatch::Ignore,
+            };
         }
 
         let input = match (key.key, text) {
@@ -288,7 +309,9 @@ impl Engine {
             | Function::Commit => true,
             Function::Enter | Function::Cancel | Function::Backspace => self.is_composing(),
             Function::NextCandidate => !matches!(self.state, State::Normal),
-            Function::PreviousCandidate => matches!(self.state, State::Selecting(_)),
+            Function::PreviousCandidate | Function::NextPage | Function::PreviousPage => {
+                matches!(self.state, State::Selecting(_))
+            }
         }
     }
 
@@ -325,6 +348,8 @@ impl Engine {
             Function::Backspace => self.backspace(result),
             Function::NextCandidate => self.next_candidate(result),
             Function::PreviousCandidate => self.previous_candidate(),
+            Function::NextPage => self.turn_page(true),
+            Function::PreviousPage => self.turn_page(false),
         }
     }
 
@@ -452,6 +477,33 @@ impl Engine {
             State::Selecting(selecting) if selecting.index > 0 => selecting.index -= 1,
             _ => self.cancel(),
         }
+    }
+
+    fn turn_page(&mut self, forward: bool) {
+        let State::Selecting(selecting) = &mut self.state else {
+            return;
+        };
+        let list = &self.config.candidate_list;
+        let page = list.page(selecting.index, selecting.candidates.len());
+        let target = match (page, forward) {
+            (Some(page), true) => Some(page.end),
+            (None, true) => Some(list.inline),
+            (Some(page), false) if page.start > list.inline => Some(page.start - list.size()),
+            (Some(_), false) => list.inline.checked_sub(1),
+            (None, false) => None,
+        };
+        if let Some(target) = target
+            && target < selecting.candidates.len()
+        {
+            selecting.index = target;
+        }
+    }
+
+    fn select(&mut self, index: usize, result: &mut ProcessResult) {
+        if let State::Selecting(selecting) = &mut self.state {
+            selecting.index = index;
+        }
+        self.commit(self.mode, result);
     }
 
     fn convert(&mut self, result: &mut ProcessResult) {

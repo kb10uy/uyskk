@@ -506,3 +506,90 @@ fn keeps_invariants_for_random_key_sequences() {
         }
     }
 }
+
+fn listing_engine() -> Engine {
+    let names: Vec<String> = (1..=20).map(|number| format!("候{number}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut dictionary = dictionary();
+    dictionary.insert("こう", &names);
+    engine_with(Arc::new(dictionary))
+}
+
+#[test]
+fn moves_through_candidates_by_page() {
+    let mut engine = listing_engine();
+    let steps = [
+        ("K o u Down", "▼候1"),
+        ("PageDown", "▼候5"),
+        ("PageDown", "▼候12"),
+        ("Right", "▼候19"),
+        ("PageDown", "▼候19"),
+        ("SPC", "▼候20"),
+        ("PageUp", "▼候12"),
+        ("Left", "▼候5"),
+        ("PageUp", "▼候4"),
+        ("PageUp", "▼候4"),
+        ("Up", "▼候3"),
+        ("Down", "▼候4"),
+        ("Up Up Up", "▼候1"),
+        ("Up", "▽こう"),
+        ("Up PageDown PageUp", "▽こう"),
+    ];
+    for (index, (keys, expected)) in steps.into_iter().enumerate() {
+        assert_eq!(feed(&mut engine, keys), "", "step {index}: {keys}");
+        assert_eq!(preedit(&engine), expected, "step {index}: {keys}");
+    }
+}
+
+#[test]
+fn selects_listed_candidates_by_label() {
+    let rows = [
+        ("SPC SPC SPC a", "候4あ", ""),
+        ("SPC SPC SPC SPC a", "候5", ""),
+        ("SPC SPC SPC SPC l", "候11", ""),
+        ("SPC SPC SPC SPC 3", "候7", ""),
+        ("SPC SPC SPC SPC SPC SPC d", "候7", ""),
+        ("SPC SPC SPC SPC 8", "候58", ""),
+        ("SPC SPC SPC SPC PageDown j k", "候16", "k"),
+        ("PageDown PageDown PageDown s", "候20", ""),
+        ("PageDown PageDown PageDown d l 7", "", "▼候19"),
+        ("PageDown PageDown PageDown C-j", "候19", ""),
+    ];
+    for (keys, expected_committed, expected_preedit) in rows {
+        let mut engine = listing_engine();
+        feed(&mut engine, "K o u SPC");
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (committed.as_str(), preedit(&engine).as_str(), engine.snapshot().mode),
+            (expected_committed, expected_preedit, H),
+            "{keys}"
+        );
+    }
+}
+
+#[test]
+fn consumes_labels_without_a_row() {
+    let mut engine = listing_engine();
+    feed(&mut engine, "K o u SPC PageDown PageDown PageDown");
+    assert_eq!(consumes(&engine, "a s d l 1 7 8 PageDown Left"), [true; 9]);
+}
+
+#[test]
+fn exposes_the_listed_page() {
+    let mut engine = listing_engine();
+    feed(&mut engine, "K o u SPC SPC SPC SPC");
+    assert_eq!(engine.snapshot().candidates.unwrap().page, None);
+
+    feed(&mut engine, "SPC");
+    let snapshot = engine.snapshot();
+    let candidates = snapshot.candidates.unwrap();
+    assert_eq!(candidates.selected, 4);
+    assert_eq!(candidates.page, Some(4..11));
+    assert_eq!(candidates.labels, "asdfjkl");
+
+    feed(&mut engine, "PageDown PageDown SPC");
+    let snapshot = engine.snapshot();
+    let candidates = snapshot.candidates.unwrap();
+    assert_eq!(candidates.selected, 19);
+    assert_eq!(candidates.page, Some(18..20));
+}

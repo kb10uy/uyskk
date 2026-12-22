@@ -10,8 +10,8 @@ use windows::{
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ROUNDED_RECT, ID2D1RenderTarget,
             },
             DirectWrite::{
-                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                IDWriteTextFormat, IDWriteTextLayout,
+                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+                DWRITE_TRIMMING_GRANULARITY_CHARACTER, IDWriteTextFormat, IDWriteTextLayout,
             },
         },
     },
@@ -20,8 +20,8 @@ use windows::{
 
 use crate::{
     candidates::{
-        ANNOTATION_GAP, FOOTER_HEIGHT, PADDING, Page, ROW_HEIGHT, ROW_PADDING, Row, RowWidth, annotation_width,
-        window_size,
+        ANNOTATION_GAP, FOOTER_HEIGHT, LABEL_WIDTH, PADDING, Page, ROW_HEIGHT, ROW_PADDING, Row, RowWidth,
+        annotation_width, window_size,
     },
     drawing::{Factories, Palette, text_width},
     popup::{Content, Popup},
@@ -30,6 +30,7 @@ use crate::{
 const CANDIDATE_SIZE: f32 = 16.0;
 const ANNOTATION_SIZE: f32 = 13.0;
 const FOOTER_SIZE: f32 = 12.0;
+const LABEL_SIZE: f32 = 12.0;
 const SELECTION_RADIUS: f32 = 4.0;
 const UNBOUNDED: f32 = 100_000.0;
 
@@ -44,6 +45,7 @@ struct Renderer {
     candidate: IDWriteTextFormat,
     annotation: IDWriteTextFormat,
     footer: IDWriteTextFormat,
+    label: IDWriteTextFormat,
 }
 
 impl Renderer {
@@ -51,6 +53,7 @@ impl Renderer {
         let candidate = factories.text_format(CANDIDATE_SIZE)?;
         let annotation = factories.text_format(ANNOTATION_SIZE)?;
         let footer = factories.text_format(FOOTER_SIZE)?;
+        let label = factories.text_format(LABEL_SIZE)?;
         let trimming = DWRITE_TRIMMING {
             granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
             ..Default::default()
@@ -59,12 +62,14 @@ impl Renderer {
             let ellipsis = factories.directwrite.CreateEllipsisTrimmingSign(&annotation)?;
             annotation.SetTrimming(&trimming, &ellipsis)?;
             footer.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+            label.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         }
         Ok(Self {
             factories,
             candidate,
             annotation,
             footer,
+            label,
         })
     }
 
@@ -104,12 +109,14 @@ impl Renderer {
             });
         }
         let footer = text_width(&self.footer(page, UNBOUNDED)?)?;
-        Ok(window_size(&widths, footer))
+        Ok(window_size(&widths, footer, page.label_column()))
     }
 
     fn draw(&self, target: &ID2D1RenderTarget, page: &Page, window_width: f32) -> Result<()> {
         let palette = Palette::current();
-        let content = PADDING + ROW_PADDING;
+        let edge = PADDING + ROW_PADDING;
+        let label_column = page.label_column();
+        let content = edge + label_column;
         unsafe {
             let brush = |color: &D2D1_COLOR_F| target.CreateSolidColorBrush(color, None);
             let text = brush(&palette.text)?;
@@ -138,16 +145,23 @@ impl Renderer {
                     (&text, &secondary)
                 };
                 let options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                if let Some(label) = row.label {
+                    let mut buffer = [0; 4];
+                    let label =
+                        self.factories
+                            .layout(label.encode_utf8(&mut buffer), &self.label, LABEL_WIDTH, ROW_HEIGHT)?;
+                    target.DrawTextLayout(Vector2::new(edge, top), &label, muted, Default::default());
+                }
                 target.DrawTextLayout(Vector2::new(content, top), &layout.text, primary, options);
                 if let Some((annotation, _)) = &layout.annotation {
-                    annotation.SetMaxWidth(annotation_width(window_width, layout.text_width))?;
+                    annotation.SetMaxWidth(annotation_width(window_width, layout.text_width, label_column))?;
                     let left = content + layout.text_width + ANNOTATION_GAP;
                     target.DrawTextLayout(Vector2::new(left, top), annotation, muted, options);
                 }
                 top += ROW_HEIGHT;
             }
-            let footer = self.footer(page, window_width - 2.0 * content)?;
-            target.DrawTextLayout(Vector2::new(content, top), &footer, &secondary, Default::default());
+            let footer = self.footer(page, window_width - 2.0 * edge)?;
+            target.DrawTextLayout(Vector2::new(edge, top), &footer, &secondary, Default::default());
         }
         Ok(())
     }
