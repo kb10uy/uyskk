@@ -1,3 +1,5 @@
+mod learning;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -11,10 +13,10 @@ use uyskk_dictionary::DictionaryStack;
 use uyskk_protocol::FrontendSettings;
 
 use crate::{
-    learning::{self, Loading, Refusing, Unavailable},
     serve::Service,
     settings::{Directories, Settings},
 };
+use learning::{Loading, Refusing, Unavailable};
 
 type Personal = Arc<dyn Dictionary + Send + Sync>;
 
