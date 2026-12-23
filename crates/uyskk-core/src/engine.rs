@@ -355,6 +355,10 @@ impl Engine {
         self.config = config;
     }
 
+    pub fn mode(&self) -> InputMode {
+        self.mode
+    }
+
     pub fn set_mode(&mut self, mode: InputMode) {
         self.reset();
         self.mode = mode;

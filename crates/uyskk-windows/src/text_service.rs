@@ -180,7 +180,7 @@ impl TextService_Impl {
     }
 
     pub fn mode(&self) -> InputMode {
-        self.state.get().engine.borrow().snapshot().mode
+        self.state.get().engine.borrow().mode()
     }
 
     fn focused_context(&self) -> Option<ITfContext> {
@@ -232,7 +232,7 @@ impl TextService_Impl {
 
     fn wants(&self, wparam: WPARAM, lparam: LPARAM) -> bool {
         let engine = self.state.get().engine.borrow();
-        key::mode_switch(wparam, engine.snapshot().mode).is_some()
+        key::mode_switch(wparam, engine.mode()).is_some()
             || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key))
     }
 
@@ -404,7 +404,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(false.into());
             };
             let mut engine = self.state.get().engine.borrow_mut();
-            let previous = engine.snapshot().mode;
+            let previous = engine.mode();
             let result = if engine.pastes(&key) {
                 engine.paste(&clipboard::text().unwrap_or_default())
             } else {
