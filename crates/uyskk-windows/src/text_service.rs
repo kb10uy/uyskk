@@ -82,7 +82,7 @@ struct State {
     engine: RefCell<Engine>,
     dictionary: Arc<ServerDictionary>,
     chip_on_focus: Cell<bool>,
-    concealed: RefCell<Option<ITfContext>>,
+    allowed_context: RefCell<Option<ITfContext>>,
     composition: RefCell<Option<ITfComposition>>,
     candidates: RefCell<Option<CandidateWindow>>,
     listing: RefCell<Option<Listing>>,
@@ -134,7 +134,7 @@ impl TextService {
                 engine: RefCell::new(engine),
                 dictionary,
                 chip_on_focus: Cell::new(true),
-                concealed: RefCell::new(None),
+                allowed_context: RefCell::new(None),
                 composition: RefCell::new(None),
                 candidates: RefCell::new(None),
                 listing: RefCell::new(None),
@@ -254,8 +254,11 @@ impl TextService_Impl {
             compartment::is_set(&compartments, &GUID_COMPARTMENT_KEYBOARD_DISABLED)
                 || compartment::is_set(&compartments, &GUID_COMPARTMENT_EMPTYCONTEXT)
         });
-        let concealed = self.state.get().concealed.borrow();
-        !disabled && !concealed.as_ref().is_some_and(|concealed| same(concealed, context))
+        let allowed_context = self.state.get().allowed_context.borrow();
+        !disabled
+            && allowed_context
+                .as_ref()
+                .is_some_and(|allowed_context| same(allowed_context, context))
     }
 
     fn wants(&self, wparam: WPARAM, lparam: LPARAM) -> bool {
@@ -283,8 +286,8 @@ impl TextService_Impl {
     }
 
     fn inspect(&self, cookie: u32, context: &ITfContext, chip: bool) -> Result<()> {
-        let concealed = selection(cookie, context).is_some_and(|range| scope::conceals(cookie, context, &range));
-        *self.state.get().concealed.borrow_mut() = concealed.then(|| context.clone());
+        let allowed = selection(cookie, context).is_some_and(|range| !scope::conceals(cookie, context, &range));
+        *self.state.get().allowed_context.borrow_mut() = allowed.then(|| context.clone());
         if chip && self.accepts_keys(Some(context)) {
             self.show_chip(cookie, context)
         } else {
@@ -703,7 +706,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             state.candidates.borrow_mut().take();
             state.chip.borrow_mut().take();
             state.notice.borrow_mut().take();
-            state.concealed.borrow_mut().take();
+            state.allowed_context.borrow_mut().take();
             state.engine.borrow_mut().reset();
             state.composition.borrow_mut().take();
             let Some(activation) = state.activation.borrow_mut().take() else {
@@ -884,6 +887,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(&self, focus: Ref<ITfDocumentMgr>, _previous: Ref<ITfDocumentMgr>) -> Result<()> {
         guard(|| {
+            self.state.get().allowed_context.borrow_mut().take();
             let context = focus.as_ref().and_then(|document| unsafe { document.GetTop() }.ok());
             match context {
                 Some(context) => self.request_inspection(Some(&context), self.shows_chip_on_focus()),
@@ -1158,11 +1162,22 @@ mod tests {
     fn an_application_that_grants_no_lock_at_once_is_judged_by_what_was_found_before() {
         let field = Field::new(&[IS_PASSWORD]);
         field.store.0.get().refuses_synchronous_locks.set(true);
-        assert!(field.would_take(VK_KANJI));
+        field
+            .host
+            .service
+            .state
+            .get()
+            .engine
+            .borrow_mut()
+            .set_mode(InputMode::Hiragana);
+        assert!(!field.would_take(VK_KANJI));
+        assert!(!field.takes(VK_A));
         field.host.service.request_inspection(Some(&field.context), false);
         assert!(!field.would_take(VK_KANJI));
         field.set_scopes(&[IS_DEFAULT]);
         assert!(!field.would_take(VK_KANJI));
         assert_eq!(field.locks(), 1);
+        field.host.service.request_inspection(Some(&field.context), false);
+        assert!(field.would_take(VK_KANJI));
     }
 }

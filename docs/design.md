@@ -198,11 +198,11 @@ A text service lives on one thread, and TSF calls it only there. It owns one eng
 The service takes no key, the 半角/全角 key included, where the application does not want text from an input method, so that what is typed there never reaches the engine, the server, or the personal dictionary.
 
 - There is no context, or the context has `GUID_COMPARTMENT_KEYBOARD_DISABLED` or `GUID_COMPARTMENT_EMPTYCONTEXT` set. The service reads both at every key.
-- The input scope of the context is a password or a PIN. Reading it needs an edit session, and the service remembers the one context that it found to be so.
+- The input scope of the context is a password or a PIN. Reading it needs an edit session, and the service remembers the context it last found safe for input.
   - It reads the scope when a context or the thread gains focus and when it is activated. That session may run later, and it is the one that shows the mode chip.
   - It reads the scope again before it takes a key, in a read-only session that it asks to run at once. So the first key after the focus is judged by the scope, and a scope that changes while the context keeps the focus is followed in both directions.
   - It does so only for a key that it would take, and not during a composition, which began in a context that was read. Typing in direct mode asks for no session.
-  - An application may refuse a session that runs at once. The service then goes by what it remembered, so both gaps remain there.
+  - An application may refuse a session that runs at once. The service then passes keys through until an inspection confirms that the focused context accepts input. A change of scope within an already inspected context still requires another successful inspection.
 - The mode chip does not appear there. The tray indicator keeps showing the input mode, which comes back as it was elsewhere.
 
 The scope is tested against the thread manager of the system, with a text store that plays the application.
