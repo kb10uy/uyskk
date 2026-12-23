@@ -133,12 +133,16 @@ impl Dictionary for SkkDictionary {
         let Some(entry) = self.entries.get(&name(key)) else {
             return Ok(Vec::new());
         };
-        let preferred = entry
-            .blocks
-            .iter()
-            .filter(|(kana, _)| key.okuri.is_some_and(|okuri| okuri.kana == kana))
-            .flat_map(|(_, candidates)| candidates);
-        Ok(merge(preferred.chain(&entry.candidates).cloned()))
+        let blocks = |typed: bool| {
+            entry
+                .blocks
+                .iter()
+                .filter(move |(kana, _)| key.okuri.is_some_and(|okuri| okuri.kana == kana) == typed)
+                .flat_map(|(_, candidates)| candidates)
+        };
+        Ok(merge(
+            blocks(true).chain(&entry.candidates).chain(blocks(false)).cloned(),
+        ))
     }
 }
 
@@ -341,6 +345,8 @@ mod tests {
         dictionary.promote(&key("io", None), "I/O; \"x\\y\"");
         dictionary.promote(&key("io", None), "[");
         dictionary.promote(&key("io", None), "(concat)");
+        dictionary.promote(&key("io", None), "(skk-today)");
+        dictionary.promote(&key("io", None), "(T_T)");
         dictionary.promote(&key("あい", None), "愛");
         let text = dictionary.to_string();
         let expected = concat!(
@@ -350,14 +356,17 @@ mod tests {
             "あu /会/[う/会/]/\n",
             ";; okuri-nasi entries.\n",
             "abbr /略語/\n",
-            "io /(concat \"(concat)\")/(concat \"[\")/(concat \"I\\057O\\073 \\\"x\\\\y\\\"\")/\n",
+            "io /(T_T)/(concat \"(skk-today)\")/(concat \"(concat)\")/(concat \"[\")/(concat \"I\\057O\\073 \\\"x\\\\y\\\"\")/\n",
             "あい /愛/\n",
             "かんじ /漢字;文字/\n",
         );
         assert_eq!(text, expected);
         let reread = SkkDictionary::parse(&text, |_, e| panic!("{e}"));
         assert_eq!(reread.to_string(), text);
-        assert_eq!(texts(&reread, &key("io", None)), ["(concat)", "[", "I/O; \"x\\y\""]);
+        assert_eq!(
+            texts(&reread, &key("io", None)),
+            ["(T_T)", "(skk-today)", "(concat)", "[", "I/O; \"x\\y\""]
+        );
     }
 
     #[test]
@@ -400,6 +409,18 @@ mod tests {
                 okuri: Some(Okuri { consonant: 'k', kana }),
             };
             assert_eq!(dictionary.lookup(&key).unwrap(), expected.map(Candidate::new));
+        }
+    }
+
+    #[test]
+    fn offers_candidates_of_other_okurigana_after_the_ordinary_ones() {
+        let dictionary = SkkDictionary::parse("おおk /覆/[く/多/]/[き/大/]/", |_, e| panic!("{e}"));
+        for (kana, expected) in [
+            ("く", ["多", "覆", "大"]),
+            ("き", ["大", "覆", "多"]),
+            ("け", ["覆", "多", "大"]),
+        ] {
+            assert_eq!(texts(&dictionary, &key("おお", Some(('k', kana)))), expected);
         }
     }
 }

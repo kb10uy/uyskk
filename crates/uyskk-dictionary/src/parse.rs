@@ -9,7 +9,9 @@ pub struct Entry {
 }
 
 fn write_text(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    let plain = !text.contains(['/', ';', '\n', '\r']) && !text.starts_with(['[', ']']) && !text.starts_with("(concat");
+    let plain = !text.contains(['/', ';', '\n', '\r'])
+        && !text.starts_with(['[', ']'])
+        && literal(text).is_ok_and(|read| read.as_deref() == Some(text));
     if plain {
         return f.write_str(text);
     }
@@ -103,7 +105,7 @@ fn literal(value: &str) -> ParseResult<Option<String>> {
         .and_then(|s| s.strip_suffix(')'))
         .filter(|s| s.is_empty() || s.starts_with([' ', '"']))
     else {
-        return Ok(Some(value.to_owned()));
+        return Ok((!is_lisp(value)).then(|| value.to_owned()));
     };
     let mut args = args.trim();
     let mut result = String::new();
@@ -138,18 +140,34 @@ fn literal(value: &str) -> ParseResult<Option<String>> {
     Ok(Some(result).filter(|s| !s.is_empty()))
 }
 
+fn is_lisp(value: &str) -> bool {
+    let Some(body) = value.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    let (symbol, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+    symbol.starts_with(|c: char| c.is_ascii_lowercase())
+        && symbol
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '(' | ')' | '"'))
+        && (symbol.contains('-') || !args.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn decodes_concat_and_keeps_other_parentheses() {
-        let line = r#"io /(concat "I\057" "O");(concat "a\073b\\\"")/(concat (foo))/(skk-today)/(T_T);(for) all/(株)/"#;
+    fn decodes_concat_drops_lisp_and_keeps_other_parentheses() {
+        let line = concat!(
+            r#"io /(concat "I\057" "O");(concat "a\073b\\\"")/(concat (foo))/(skk-today)/(lua today "x")/"#,
+            r#"(T_T);(for) all/(株)/(c)/(#)/(x);(skk-today)/"#,
+        );
         let (_, entry) = entry(line).unwrap();
         let texts: Vec<_> = entry.candidates.iter().map(|c| c.text.as_str()).collect();
-        assert_eq!(texts, ["I/O", "(skk-today)", "(T_T)", "(株)"]);
+        assert_eq!(texts, ["I/O", "(T_T)", "(株)", "(c)", "(#)", "(x)"]);
         assert_eq!(entry.candidates[0].annotation.as_deref(), Some("a;b\\\""));
-        assert_eq!(entry.candidates[2].annotation.as_deref(), Some("(for) all"));
+        assert_eq!(entry.candidates[1].annotation.as_deref(), Some("(for) all"));
+        assert_eq!(entry.candidates[5].annotation, None);
     }
 
     #[test]
