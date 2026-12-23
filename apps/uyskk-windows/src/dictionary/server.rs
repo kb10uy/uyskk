@@ -32,7 +32,7 @@ use windows::{
 
 use crate::{log, module};
 
-const PROGRAM: &str = "uyskk-server.exe";
+const PROGRAM: &str = "uyskksrv.exe";
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);

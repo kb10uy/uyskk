@@ -10,17 +10,17 @@ $stage = Join-Path $root 'target\tsf-dev'
 $x86 = 'i686-pc-windows-msvc'
 $libraries = @(
     @{
-        Name = 'uyskk_windows32'
+        Name = 'uyskk32'
         Source = Join-Path $root "target\$x86\debug\uyskk_windows.dll"
         Regsvr32 = Join-Path $env:SystemRoot 'SysWOW64\regsvr32.exe'
     },
     @{
-        Name = 'uyskk_windows'
+        Name = 'uyskk64'
         Source = Join-Path $root 'target\debug\uyskk_windows.dll'
         Regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
     }
 )
-$server = Join-Path $stage 'uyskk-server.exe'
+$server = Join-Path $stage 'uyskksrv.exe'
 $applicationPackages = '*S-1-15-2-1'
 
 function Invoke-Regsvr32([string[]]$Options) {
@@ -76,8 +76,8 @@ foreach ($library in $libraries) {
     Copy-Item $library.Source $dll
 }
 
-Get-Process uyskk-server -ErrorAction SilentlyContinue | Where-Object Path -eq $server | ForEach-Object {
+Get-Process uyskksrv -ErrorAction SilentlyContinue | Where-Object Path -eq $server | ForEach-Object {
     Stop-Process -InputObject $_ -Force
     $_.WaitForExit()
 }
-Copy-Item (Join-Path $root 'target\debug\uyskk-server.exe') $server
+Copy-Item (Join-Path $root 'target\debug\uyskksrv.exe') $server

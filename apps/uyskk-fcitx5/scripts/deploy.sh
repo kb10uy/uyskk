@@ -30,7 +30,7 @@ share=${XDG_DATA_HOME:-$HOME/.local/share}
 data=$share/fcitx5
 icons=$share/icons/hicolor
 icon=$icons/scalable/apps/fcitx_$name.svg
-library=$libraries/libuyskk_fcitx5.so
+library=$libraries/$name.so
 
 if [ "$remove" ]; then
     rm -f "$data/addon/$name.conf" "$data/inputmethod/$name.conf" "$icon" "$library"

@@ -11,17 +11,17 @@ $x86 = 'i686-pc-windows-msvc'
 $target = Join-Path $env:ProgramFiles 'uySKK'
 $libraries = @(
     @{
-        Name = 'uyskk_windows32'
+        Name = 'uyskk32'
         Source = Join-Path $root "target\$x86\release\uyskk_windows.dll"
         Regsvr32 = Join-Path $env:SystemRoot 'SysWOW64\regsvr32.exe'
     },
     @{
-        Name = 'uyskk_windows'
+        Name = 'uyskk64'
         Source = Join-Path $build 'uyskk_windows.dll'
         Regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
     }
 )
-$server = Join-Path $target 'uyskk-server.exe'
+$server = Join-Path $target 'uyskksrv.exe'
 $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'uySKK'
 
@@ -45,7 +45,7 @@ function Invoke-Regsvr32([string[]]$Options) {
 }
 
 function Stop-Server {
-    Get-Process uyskk-server -ErrorAction SilentlyContinue | Where-Object Path -eq $server | ForEach-Object {
+    Get-Process uyskksrv -ErrorAction SilentlyContinue | Where-Object Path -eq $server | ForEach-Object {
         Stop-Process -InputObject $_ -Force
         $_.WaitForExit()
     }
@@ -64,7 +64,7 @@ function Install-Files {
         Copy-Item $library.Source $dll
     }
     Stop-Server
-    Copy-Item (Join-Path $build 'uyskk-server.exe') $server
+    Copy-Item (Join-Path $build 'uyskksrv.exe') $server
     Invoke-Regsvr32 @()
     Set-ItemProperty -Path $run -Name $runName -Value "`"$server`""
 }

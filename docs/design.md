@@ -141,7 +141,7 @@ This applies to Windows only. Where the input method framework already runs the 
 
 #### Dictionary server
 
-The resident process is `uyskk-server.exe`, one per user. It loads the dictionaries named in `config.toml` and answers lookups.
+The resident process is `uyskksrv.exe`, one per user. It loads the dictionaries named in `config.toml` and answers lookups.
 
 The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user.
 
@@ -172,7 +172,7 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 - On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
 - The frontend shows the error of a failed request in a notice beside the caret.
 
-The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can end the server when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
+The DLL starts `uyskksrv.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can end the server when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
 
 The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` and the personal dictionary next, and then accepts connections while the other dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long.
 
@@ -227,7 +227,7 @@ Every COM method catches panics, because unwinding out of one aborts the applica
 A 32-bit application loads a 32-bit DLL, so the frontend is also built for `i686-pc-windows-msvc`, which `rustup target add` has to install once.
 
 - Both DLLs have the same CLSID and profile, and each registers itself with the `regsvr32` of its own kind, the 32-bit one in the 32-bit view of the registry. The scripts register the 32-bit DLL first.
-- The 32-bit DLL is staged and installed beside the other one as `uyskk_windows32.dll`, so that it finds the same server in its own directory. There is one server, a 64-bit one, and the messages do not depend on the width of a pointer.
+- The DLLs are staged and installed side by side as `uyskk64.dll` and `uyskk32.dll`, so that the 32-bit one finds the same server in its own directory. There is one server, a 64-bit one, and the messages do not depend on the width of a pointer.
 - `deploy.ps1` and `install.ps1` build, copy, and register both.
 
 The DLL registers a category only once the service supports it, so the registration has to be repeated when one is added.

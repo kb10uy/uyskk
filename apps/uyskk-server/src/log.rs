@@ -23,7 +23,7 @@ pub fn open(path: &Path) {
 }
 
 pub fn report(message: String) {
-    eprintln!("uyskk-server: {message}");
+    eprintln!("uyskksrv: {message}");
     if let Some(file) = FILE.get() {
         let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = writeln!(file, "{message}");
