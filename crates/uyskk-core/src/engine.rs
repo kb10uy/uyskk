@@ -39,6 +39,8 @@ pub enum Choice {
     Row(usize),
     Commit,
     Cancel,
+    NextPage,
+    PreviousPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,6 +321,9 @@ impl Engine {
             },
             Choice::Commit => self.commit(self.mode, &mut result),
             Choice::Cancel => self.cancel(),
+            Choice::NextPage | Choice::PreviousPage => {
+                self.turn_page(choice == Choice::NextPage);
+            }
         }
         result.consumed = true;
         self.deliver(self.registrations.len(), &mut result);

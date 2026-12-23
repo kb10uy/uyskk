@@ -30,7 +30,7 @@ Committed text and a non-empty preedit can appear after the same key. Typing the
 
 The engine cannot read a clipboard. `pastes` says that a key asks for one, and the frontend then calls `paste` with the text instead of `process_key`. A frontend that has no clipboard passes the key to `process_key`, which consumes it and does nothing.
 
-`choose` acts on the page of the candidate list for whoever draws it, such as an application that lists the candidates itself. `Choice::Row` selects a row of the page, `Choice::Commit` commits the selected candidate as `Commit` does, and `Choice::Cancel` returns to ▽ as `Cancel` does. The result is consumed if the choice was taken. Without a page, or without that row on it, nothing happens.
+`choose` acts on the page of the candidate list for whoever draws it, such as an application that lists the candidates itself. `Choice::Row` selects a row of the page, `Choice::Commit` commits the selected candidate as `Commit` does, `Choice::Cancel` returns to ▽ as `Cancel` does, and `Choice::NextPage` and `Choice::PreviousPage` turn the page as the functions of those names do. The result is consumed if the choice was taken. Without a page, or without that row on it, nothing happens.
 
 `reset` discards everything uncommitted and produces no output. A frontend calls it when the OS ends the composition from outside. This is different from the SKK cancel command, which steps back one state.
 

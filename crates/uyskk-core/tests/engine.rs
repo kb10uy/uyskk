@@ -1208,6 +1208,10 @@ fn takes_the_choice_of_whoever_draws_the_list() {
         ("SPC SPC SPC SPC", &[Choice::Commit], "候5", ""),
         ("SPC SPC SPC SPC", &[Choice::Row(2), Choice::Cancel], "", "▽こう"),
         ("PageDown PageDown PageDown", &[Choice::Row(1)], "", "▼候20"),
+        ("SPC SPC SPC SPC Down", &[Choice::NextPage], "", "▼候12"),
+        ("SPC SPC SPC SPC SPC", &[Choice::PreviousPage], "", "▼候5"),
+        ("SPC SPC SPC SPC", &[Choice::PreviousPage], "", "▼候4"),
+        ("PageDown PageDown PageDown", &[Choice::NextPage], "", "▼候19"),
     ];
     for &(keys, choices, expected_committed, expected_preedit) in rows {
         let mut engine = listing_engine();
@@ -1238,6 +1242,7 @@ fn takes_no_choice_without_a_page_or_a_row_for_it() {
         ("K o u SPC SPC SPC SPC SPC", Choice::Row(usize::MAX)),
         ("K o u SPC PageDown PageDown PageDown", Choice::Row(2)),
         ("K o u SPC SPC SPC SPC SPC X", Choice::Commit),
+        ("K o u SPC", Choice::NextPage),
     ];
     for (keys, choice) in rows {
         let mut engine = listing_engine();
