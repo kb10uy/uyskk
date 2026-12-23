@@ -1,0 +1,20 @@
+[package]
+name = "uyskk-fcitx5"
+description = "Fcitx 5 frontend for uySKK"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+uyskk-core.workspace = true
+uyskk-shelf.workspace = true
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

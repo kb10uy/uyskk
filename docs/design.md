@@ -76,6 +76,7 @@ What is deployed, a frontend or a program, is in `apps/`. The libraries they are
 | `uyskk-shelf` | `crates/` | `config.toml`, the dictionaries it names, and the personal dictionary, for the process that owns them |
 | `uyskk-skkserv` | `crates/` | Optional skkserv protocol support |
 | `uyskk-windows` | `apps/` | Windows Text Services Framework (TSF) integration and candidate window |
+| `uyskk-fcitx5` | `apps/` | Fcitx 5 addon |
 | `uyskk-server` | `apps/` | The resident dictionary server |
 
 ### Input state and testing
@@ -296,6 +297,23 @@ The frontend mirrors the input mode in the TSF compartments and applies changes 
 When the compartments change, the keyboard being closed means direct mode. An open keyboard without `NATIVE` means full-width ASCII if `FULLSHAPE` is set and hiragana otherwise. Flags outside this table are kept as they are.
 
 A mode change that does not come from a key of the engine discards the preedit, as when the application ends the composition.
+
+### Fcitx 5 frontend
+
+Fcitx 5 runs every input method in one process, so the addon keeps the dictionaries itself through `uyskk-shelf`, and there is no server.
+
+- An addon is a subclass in C++. The classes are in `cpp/addon.cpp` and only pass keys and text on. The translation of keys, the engines, and the shelf are in Rust. The two sides call each other through a few C functions, declared in `cpp/uyskk.h`.
+- `cargo build` makes the whole addon. The build script compiles the C++ code against the Fcitx 5 that `pkg-config` finds, and the `cdylib` is the library that Fcitx loads. On other systems than Linux the crate is empty.
+- A panic is caught before it reaches C++, where it would abort Fcitx, and the session it happened in is reset.
+- Each input context has its own engine, which starts in hiragana mode and keeps its input mode while the context exists. The shelf is shared.
+- Keys are read as they come from the keyboard layout, before Fcitx normalizes them. A key with Super, Hyper, or Meta is never consumed.
+- The preedit is drawn by the application if it can, and by the input panel of Fcitx otherwise. It is discarded when the application resets the context or the focus leaves.
+- Fcitx asks its addons to save when it exits. The addon saves the personal dictionary then, without the usual delay.
+- Warnings and dictionary errors go to standard error.
+
+The test of the crate runs Fcitx inside the test process, with the addon and an input context that records what it receives.
+
+The candidate list, the input mode display, pasting, error notices, reloading the configuration, and an installer are not there yet.
 
 ### Configuration files
 

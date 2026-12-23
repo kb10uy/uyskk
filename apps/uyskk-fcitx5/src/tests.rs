@@ -1,0 +1,99 @@
+use std::{
+    env,
+    ffi::{CString, c_char, c_long},
+    fs, process,
+};
+
+#[link(name = "uyskk_harness", kind = "static")]
+unsafe extern "C" {
+    fn uyskk_harness_run(keys: *const c_char, buffer: *mut u8, capacity: usize) -> c_long;
+}
+
+const PERSONAL: &str = if cfg!(debug_assertions) {
+    "personal.dic.dev"
+} else {
+    "personal.dic"
+};
+
+// The only test that touches the environment. The others do not read it.
+#[test]
+fn types_through_fcitx_and_saves_at_exit() {
+    let directory = env::temp_dir().join(format!("uyskk-fcitx5-test-{}", process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    let write = |path: &str, text: &str| {
+        let path = directory.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let fill = |template: &str| {
+        template
+            .replace("@NAME@", "uyskk-test")
+            .replace("@LABEL@", "uySKK")
+            .replace("@LIBRARY@", "uyskk-test")
+            .replace("SharedLibrary", "StaticLibrary")
+    };
+    write(
+        "data/fcitx5/addon/uyskk-test.conf",
+        &fill(include_str!("../data/addon.conf")),
+    );
+    write(
+        "data/fcitx5/inputmethod/uyskk-test.conf",
+        &fill(include_str!("../data/inputmethod.conf")),
+    );
+    write("config/uySKK/base.dic", "かんじ /漢字/感じ/\n");
+    write(
+        "config/uySKK/config.toml",
+        "[[dictionaries]]\npath = \"base.dic\"\n[keymap.functions]\nabbrev = [\"@\"]\n",
+    );
+    for (name, path) in [
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"),
+    ] {
+        unsafe { env::set_var(name, directory.join(path)) };
+    }
+
+    let keys = CString::new(
+        "k a K a n j i space space Control+j F1 Control+a at a reset l a Control+j a K a n j i space Return",
+    )
+    .unwrap();
+    let mut buffer = vec![0; 1 << 16];
+    let length = unsafe { uyskk_harness_run(keys.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
+    buffer.truncate(usize::try_from(length).expect("Fcitx did not run"));
+    let answer = String::from_utf8(buffer).unwrap();
+    assert_eq!(
+        answer.lines().collect::<Vec<_>>(),
+        [
+            "k|1||k",
+            "a|1|か|",
+            "K|1|か|▽k",
+            "a|1|か|▽か",
+            "n|1|か|▽かn",
+            "j|1|か|▽かんj",
+            "i|1|か|▽かんじ",
+            "space|1|か|▼漢字",
+            "space|1|か|▼感じ",
+            "Control+j|1|か感じ|",
+            "F1|0|か感じ|",
+            "Control+a|0|か感じ|",
+            "at|1|か感じ|▽",
+            "a|1|か感じ|▽a",
+            "reset|1|か感じ|",
+            "l|1|か感じ|",
+            "a|0|か感じ|",
+            "Control+j|1|か感じ|",
+            "a|1|か感じあ|",
+            "K|1|か感じあ|▽k",
+            "a|1|か感じあ|▽か",
+            "n|1|か感じあ|▽かn",
+            "j|1|か感じあ|▽かんj",
+            "i|1|か感じあ|▽かんじ",
+            "space|1|か感じあ|▼感じ",
+            "Return|1|か感じあ感じ|",
+        ]
+    );
+    // Nothing waited for the delayed save, so this is the one at exit.
+    let personal = fs::read_to_string(directory.join("data/uySKK").join(PERSONAL)).unwrap();
+    assert!(personal.contains("かんじ /感じ/"), "{personal}");
+    fs::remove_dir_all(directory).unwrap();
+}
