@@ -20,7 +20,7 @@ use windows::{
     core::Result,
 };
 
-use crate::drawing::Factories;
+use super::drawing::Factories;
 
 struct Canvas {
     bitmap: HBITMAP,
@@ -114,7 +114,7 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
     use super::*;
-    use crate::drawing::rgb;
+    use crate::ui::drawing::rgb;
 
     const SIZE: i32 = 16;
 

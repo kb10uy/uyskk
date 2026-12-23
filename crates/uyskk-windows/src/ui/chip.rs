@@ -15,11 +15,11 @@ use windows::{
     core::Result,
 };
 
-use crate::{
+use super::{
     drawing::{Factories, Palette},
-    mode,
     popup::{Content, Popup},
 };
+use crate::mode;
 
 const SIZE: f32 = 28.0;
 const GLYPH_SIZE: f32 = 16.0;

@@ -12,7 +12,7 @@ use windows::{
     core::{BOOL, BSTR, ComObject, Error, GUID, Result, implement},
 };
 
-use crate::{candidates::Page, guard, identity::DESCRIPTION, text_service::TextService, thread_bound::ThreadBound};
+use crate::{guard, identity::DESCRIPTION, text_service::TextService, thread_bound::ThreadBound, ui::candidates::Page};
 
 const ELEMENT: GUID = GUID::from_u128(0xbec1de67_f84a_4c8e_850f_9e81d0ce2878);
 const EVERYTHING: u32 = TF_CLUIE_DOCUMENTMGR
@@ -179,7 +179,7 @@ pub mod testing {
     };
 
     use super::*;
-    use crate::candidates::Row;
+    use crate::ui::candidates::Row;
 
     pub fn page(texts: &[&str], selected: usize) -> Page {
         let rows = texts.iter().enumerate().map(|(index, text)| Row {

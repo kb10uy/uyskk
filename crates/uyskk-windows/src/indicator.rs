@@ -24,13 +24,13 @@ use windows::{
 };
 
 use crate::{
-    drawing::{Factories, rgb, taskbar_is_light},
     guard,
-    icon::glyph_icon,
     identity::CLSID,
     mode::{self, MODES},
     text_service::TextService,
     thread_bound::ThreadBound,
+    ui::drawing::{Factories, rgb, taskbar_is_light},
+    ui::icon::glyph_icon,
 };
 
 const NAME: &str = "uySKK";

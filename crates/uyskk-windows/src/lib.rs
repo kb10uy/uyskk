@@ -1,21 +1,13 @@
 #![cfg(windows)]
 
-pub mod candidate_window;
-pub mod candidates;
-pub mod chip;
 mod clipboard;
 mod compartment;
 pub mod dictionary;
 mod display_attribute;
-pub mod drawing;
-mod icon;
 mod identity;
 mod indicator;
 mod key;
 pub mod mode;
-pub mod notice;
-pub mod placement;
-mod popup;
 mod register;
 mod scope;
 mod server;
@@ -23,7 +15,10 @@ mod text_service;
 #[cfg(test)]
 mod text_store;
 mod thread_bound;
+pub mod ui;
 mod ui_element;
+
+pub use ui::{candidate_window, candidates, chip, drawing, notice, placement};
 
 use std::{
     ffi::c_void,

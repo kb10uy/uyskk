@@ -29,11 +29,11 @@ use windows::{
     core::{Error, PCWSTR, Result, w},
 };
 
-use crate::{
+use super::{
     drawing::{DEFAULT_DPI, Factories},
-    guard, log, module,
     placement::place,
 };
+use crate::{guard, log, module};
 
 const CLASS_NAME: PCWSTR = w!("uySKK popup");
 const ANCHOR_GAP: f32 = 4.0;

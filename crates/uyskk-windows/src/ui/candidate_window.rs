@@ -18,7 +18,7 @@ use windows::{
     core::Result,
 };
 
-use crate::{
+use super::{
     candidates::{
         ANNOTATION_GAP, FOOTER_HEIGHT, LABEL_WIDTH, PADDING, Page, ROW_HEIGHT, ROW_PADDING, Row, RowWidth,
         annotation_width, window_size,

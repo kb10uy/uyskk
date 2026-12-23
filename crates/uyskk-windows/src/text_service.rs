@@ -37,20 +37,21 @@ use windows::{
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
 };
 
-use crate::{
+use crate::ui::{
     candidate_window::CandidateWindow,
     candidates::Page,
     chip::ModeChip,
+    drawing::Factories,
+    notice::{self, Notice},
+    placement,
+};
+use crate::{
     clipboard,
     compartment::{self, Compartment, Subscription},
     dictionary::ServerDictionary,
-    display_attribute,
-    drawing::Factories,
-    guard,
+    display_attribute, guard,
     indicator::Indicator,
-    key, log, mode,
-    notice::{self, Notice},
-    placement, scope, server,
+    key, log, mode, scope, server,
     thread_bound::ThreadBound,
     ui_element::CandidateListElement,
 };

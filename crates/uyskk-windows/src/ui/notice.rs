@@ -15,7 +15,7 @@ use windows::{
     core::Result,
 };
 
-use crate::{
+use super::{
     drawing::{Factories, Palette},
     popup::{Content, Popup},
 };
