@@ -1,9 +1,10 @@
-use std::env;
-
-use uyskk_core::{Dictionary, LookupKey};
-use uyskk_windows::dictionary::ServerDictionary;
-
+#[cfg(windows)]
 fn main() {
+    use std::env;
+
+    use uyskk_core::{Dictionary, LookupKey};
+    use uyskk_windows::dictionary::ServerDictionary;
+
     let dictionary = ServerDictionary::new();
     if let Err(error) = dictionary.refresh() {
         eprintln!("{error}");
@@ -22,3 +23,6 @@ fn main() {
         }
     }
 }
+
+#[cfg(not(windows))]
+fn main() {}
