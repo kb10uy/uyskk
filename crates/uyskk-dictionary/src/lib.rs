@@ -1,5 +1,4 @@
 mod decode;
-mod jisx0213;
 mod parse;
 mod personal;
 

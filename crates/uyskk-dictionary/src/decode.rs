@@ -1,3 +1,5 @@
+mod jisx0213;
+
 use std::{
     borrow::Cow,
     io::{self, ErrorKind::InvalidData},
@@ -5,7 +7,7 @@ use std::{
 
 use encoding_rs::{EUC_JP, Encoding};
 
-use crate::jisx0213::{PLANE1, PLANE2};
+use jisx0213::{PLANE1, PLANE2};
 
 const JISX0213_LABELS: [&str; 2] = ["euc-jis-2004", "euc-jisx0213"];
 

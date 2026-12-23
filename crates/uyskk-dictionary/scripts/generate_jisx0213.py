@@ -23,4 +23,4 @@ def plane(name, prefix):
 
 
 source = plane("PLANE1", b"") + "\n" + plane("PLANE2", b"\x8f")
-(Path(__file__).parent.parent / "src" / "jisx0213.rs").write_bytes(source.encode())
+(Path(__file__).parent.parent / "src" / "decode" / "jisx0213.rs").write_bytes(source.encode())
