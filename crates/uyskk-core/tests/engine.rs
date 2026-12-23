@@ -710,10 +710,32 @@ fn leaves_a_registration_without_a_word() {
         (H, "H o g e R u C-g", "▽ほげる", "", H),
         (H, "H o g e SPC l C-g", "▽ほげ", "", H),
         (H, "H o g e SPC q RET", "▽ほげ", "", H),
+        (H, "H o g e SPC SPC SPC RET", "▽ほげ", "", H),
+        (H, "H o g e SPC L SPC RET", "▽ほげ", "", H),
+        (H, "H o g e SPC F u g a SPC SPC RET", "[登録:ほげ]▽ふが", "", H),
+        (H, "K a n j i SPC SPC SPC SPC SPC RET", "▼幹事", "", H),
         (H, "H o g e SPC C-g C-g", "", "", H),
         (H, "K a n j i SPC SPC SPC SPC C-g", "▼幹事", "", H),
         (H, "K a n j i SPC SPC SPC SPC RET x", "▼感じ", "", H),
         (H, "K a n j i SPC SPC SPC SPC a C-g C-j", "", "幹事", H),
+    ]);
+}
+
+#[test]
+fn keeps_a_registration_whose_word_has_whitespace_around_it() {
+    check(&[
+        (H, "H o g e SPC a SPC RET", "[登録:ほげ]あ ", "", H),
+        (H, "H o g e SPC SPC a RET", "[登録:ほげ] あ", "", H),
+        (H, "H o g e SPC L a SPC RET", "[登録:ほげ]ａ　", "", F),
+        (H, "H o g e SPC a SPC RET DEL RET", "", "あ", H),
+        (H, "H o g e SPC a SPC RET C-g", "▽ほげ", "", H),
+        (
+            H,
+            "H o g e SPC F u g a SPC a SPC RET",
+            "[登録:ほげ][登録:ふが]あ ",
+            "",
+            H,
+        ),
     ]);
 }
 
@@ -953,6 +975,12 @@ fn learns_the_registered_word_for_the_key_that_started_it() {
         ("/ f o o SPC a RET", &["foo あ"]),
         ("H o g e SPC a C-g", &[]),
         ("H o g e SPC RET", &[]),
+        ("H o g e SPC SPC RET", &[]),
+        ("H o g e SPC L SPC SPC RET", &[]),
+        ("H o g e SPC a SPC i RET", &["ほげ あ い"]),
+        ("H o g e SPC a SPC RET", &[]),
+        ("H o g e SPC SPC a RET", &[]),
+        ("H o g e SPC a SPC RET DEL RET", &["ほげ あ"]),
     ];
     for &(keys, expected) in rows {
         let dictionary = Arc::new(Learning::default());

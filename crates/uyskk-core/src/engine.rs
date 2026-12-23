@@ -744,11 +744,14 @@ impl Engine {
     }
 
     fn end_registration(&mut self, result: &mut ProcessResult) {
-        let Some(registration) = self.registrations.pop() else {
+        let Some(registration) = self.registrations.pop_if(|registration| {
+            let word = registration.text.trim();
+            word.is_empty() || word == registration.text
+        }) else {
             return;
         };
         self.mode = registration.mode;
-        if registration.text.is_empty() {
+        if registration.text.trim().is_empty() {
             self.state = match registration.origin {
                 Origin::Unknown(composing) => State::Composing(composing.unmarked()),
                 Origin::Exhausted(selecting) => State::Selecting(selecting),

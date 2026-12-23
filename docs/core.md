@@ -207,7 +207,8 @@ A registration suspends the conversion that had no candidate to offer and starts
 
 - The preedit shows each registration as `[登録:reading]` followed by its word, the outermost first, and then the conversion in progress. An okurigana follows the reading after `*`.
 - While nothing is being composed, `Enter` registers the word. The dictionary learns it for the key of the suspended conversion, and the word is committed with the okurigana, to the registration outside or to the application.
-- `Enter` with an empty word and `Cancel` end the registration without a word. An unknown reading returns to ▽ with its okurigana joined, and a candidate list returns to ▼ where it was.
+- `Enter` does nothing while the word starts or ends with whitespace and has other characters, so that such a word is never learned. `Backspace` can remove what is at the end.
+- `Enter` with a word that has nothing but whitespace and `Cancel` end the registration without a word, so that a blank word is never learned either. An unknown reading returns to ▽ with its okurigana joined, and a candidate list returns to ▼ where it was.
 - `Backspace` removes the last character of the word.
 - The input mode can change inside. Direct mode takes printable ASCII characters and Space as text there, and the keys above keep working. The input mode from before the registration returns when it ends.
 - A reset drops every registration.
