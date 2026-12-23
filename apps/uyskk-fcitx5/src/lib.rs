@@ -7,9 +7,11 @@ mod session;
 mod tests;
 
 use std::{
+    cell::RefCell,
     ffi::c_void,
     panic::{self, AssertUnwindSafe},
     ptr,
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -23,9 +25,19 @@ use session::Session;
 const SAVE_DELAY: Duration = Duration::from_secs(2);
 
 /// The dictionaries and the configuration that every session shares.
+#[derive(Clone)]
 pub struct OpenShelf {
     shelf: Arc<Shelf>,
-    config: Arc<Config>,
+    config: Rc<RefCell<Arc<Config>>>,
+}
+
+impl OpenShelf {
+    fn reload(&self) -> Result<(), String> {
+        self.shelf.reload()?;
+        let config = self.shelf.settings().config().map_err(|error| error.to_string())?;
+        *self.config.borrow_mut() = Arc::new(config);
+        Ok(())
+    }
 }
 
 #[repr(C)]
@@ -83,7 +95,7 @@ fn open() -> Result<OpenShelf, String> {
     let config = shelf.settings().config().map_err(|error| error.to_string())?;
     Ok(OpenShelf {
         shelf: Arc::new(shelf),
-        config: Arc::new(config),
+        config: Rc::new(RefCell::new(Arc::new(config))),
     })
 }
 
@@ -131,7 +143,7 @@ pub unsafe extern "C" fn uyskk_shelf_free(shelf: *mut OpenShelf) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_new(shelf: *const OpenShelf) -> *mut Session {
     let shelf = unsafe { &*shelf };
-    let session = Session::new(Arc::clone(&shelf.config), shelf.shelf.clone(), InputMode::Hiragana);
+    let session = Session::new(shelf.clone(), InputMode::Hiragana);
     Box::into_raw(Box::new(session))
 }
 
@@ -271,4 +283,29 @@ pub unsafe extern "C" fn uyskk_session_set_mode(session: *mut Session, mode: usi
     if let Some(&mode) = MODES.get(mode) {
         guard((), || session.set_mode(mode));
     }
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_reload(session: *mut Session) {
+    let session = unsafe { &mut *session };
+    guard((), || session.reload());
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_notice(session: *const Session) -> Text {
+    unsafe { &*session }.notice().into()
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_dismiss_notice(session: *mut Session) {
+    unsafe { &mut *session }.dismiss_notice();
 }

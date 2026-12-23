@@ -1,6 +1,8 @@
 // Runs Fcitx in the process of a test, with the addon and a text field that records what it gets.
 
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -62,7 +64,7 @@ std::string page(const fcitx::InputPanel &panel) {
 std::string mode(fcitx::Instance &instance, Field &field) {
     const auto message = field.inputPanel().overlayMessage().toString();
     if (message.empty()) {
-        return "";
+        return field.inputPanel().auxUp().toString();
     }
     auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
     auto text = message + "," + instance.inputMethodLabel(&field) + "," + status->shortText(&field) + ",";
@@ -73,8 +75,9 @@ std::string mode(fcitx::Instance &instance, Field &field) {
 }
 
 // Each line of the answer is the key, whether it was accepted, everything committed so far, the preedit, the
-// page, and the input mode when it is announced. Instead of a key, `reset`, `click:` with a
-// row, `previous`, `next`, and `mode:` with an item of the menu are what the application and Fcitx itself do.
+// page, and the input mode when it is announced or the notice. Instead of a key, `reset`, `click:` with a
+// row, `previous`, `next`, and `menu:` with an item of the menu are what the application and Fcitx itself do.
+// `config:` with a file puts that file in the place of config.toml.
 std::string type(fcitx::Instance &instance, std::istream &keys) {
     std::ostringstream answer;
     Field field(instance.inputContextManager());
@@ -88,7 +91,10 @@ std::string type(fcitx::Instance &instance, std::istream &keys) {
         } else if (token.starts_with("click:")) {
             const auto list = field.inputPanel().candidateList();
             list->candidate(std::stoi(token.substr(6))).select(&field);
-        } else if (token.starts_with("mode:")) {
+        } else if (token.starts_with("config:")) {
+            const auto directory = std::filesystem::path(std::getenv("XDG_CONFIG_HOME")) / "uySKK";
+            std::filesystem::rename(directory / token.substr(7), directory / "config.toml");
+        } else if (token.starts_with("menu:")) {
             auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
             status->menu()->actions().at(std::stoi(token.substr(5)))->activate(&field);
         } else if (token == "previous" || token == "next") {

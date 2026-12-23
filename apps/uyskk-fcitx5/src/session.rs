@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use uyskk_core::{Candidates, Choice, Config, Dictionary, Engine, InputMode, KeyEvent, ProcessResult};
+use uyskk_core::{Candidates, Choice, Config, Engine, InputMode, KeyEvent, ProcessResult};
 
-use crate::report;
+use crate::{OpenShelf, report};
 
 pub struct Row {
     pub label: String,
@@ -42,31 +42,50 @@ impl Page {
     }
 }
 
+fn notice(message: &str) -> String {
+    format!("uySKK: {}", message.lines().next().unwrap_or_default().trim_end())
+}
+
 /// The engine of one input context and the state that C++ reads after a key.
 pub struct Session {
+    shared: OpenShelf,
     config: Arc<Config>,
     engine: Engine,
     committed: String,
     preedit: String,
     page: Option<Page>,
+    notice: String,
 }
 
 impl Session {
-    pub fn new(config: Arc<Config>, dictionary: Arc<dyn Dictionary>, mode: InputMode) -> Self {
-        let mut engine = Engine::new(Arc::clone(&config), dictionary);
+    pub fn new(shared: OpenShelf, mode: InputMode) -> Self {
+        let config = Arc::clone(&shared.config.borrow());
+        let mut engine = Engine::new(Arc::clone(&config), shared.shelf.clone());
         engine.set_mode(mode);
         Self {
+            shared,
             config,
             engine,
             committed: String::new(),
             preedit: String::new(),
             page: None,
+            notice: String::new(),
         }
     }
 
     pub fn process_key(&mut self, key: &KeyEvent) -> bool {
+        self.follow_config();
         let result = self.engine.process_key(key);
         self.accept(result)
+    }
+
+    // Only a key applies a new configuration, so that a row that is clicked is the one that was shown.
+    fn follow_config(&mut self) {
+        let config = Arc::clone(&self.shared.config.borrow());
+        if !Arc::ptr_eq(&config, &self.config) {
+            self.engine.set_config(Arc::clone(&config));
+            self.config = config;
+        }
     }
 
     /// Commit the candidate on a row of the page.
@@ -80,16 +99,36 @@ impl Session {
     }
 
     fn accept(&mut self, result: ProcessResult) -> bool {
-        if let Some(error) = result.error {
-            report(error.to_string());
-        }
         self.committed = result.committed;
         let snapshot = self.engine.snapshot();
+        // What a lookup led to is where the user pauses. Typing would dismiss the notice at once.
+        let looked_up = snapshot.candidates.is_some() || !snapshot.preedit.registrations.is_empty();
         self.preedit = snapshot.preedit.to_string();
         self.page = snapshot
             .candidates
             .and_then(|candidates| Page::new(&candidates, &self.config));
+        self.notice = match result.error {
+            Some(error) => {
+                report(error.to_string());
+                notice(&error.to_string())
+            }
+            None if looked_up => self
+                .shared
+                .shelf
+                .take_unread()
+                .map_or_else(String::new, |reason| notice(&reason)),
+            None => String::new(),
+        };
         result.consumed
+    }
+
+    /// Read the configuration again for every session, and tell the outcome in this one.
+    pub fn reload(&mut self) {
+        self.committed.clear();
+        self.notice = match self.shared.reload() {
+            Ok(()) => notice("設定を再読み込みしました"),
+            Err(reason) => notice(&reason),
+        };
     }
 
     pub fn mode(&self) -> InputMode {
@@ -111,6 +150,7 @@ impl Session {
         self.committed.clear();
         self.preedit.clear();
         self.page = None;
+        self.notice.clear();
     }
 
     pub fn committed(&self) -> &str {
@@ -119,6 +159,14 @@ impl Session {
 
     pub fn preedit(&self) -> &str {
         &self.preedit
+    }
+
+    pub fn notice(&self) -> &str {
+        &self.notice
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        self.notice.clear();
     }
 
     pub fn page(&self) -> Option<&Page> {

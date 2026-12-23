@@ -49,6 +49,14 @@ fn types_through_fcitx_and_saves_at_exit() {
         "[[dictionaries]]\npath = \"base.dic\"\n[keymap.functions]\nabbrev = [\"@\"]\n\
          [candidate_list]\ninline = 2\npage_size = 2\n",
     );
+    write("config/uySKK/broken.toml", "dictionaries = 1\n");
+    write(
+        "config/uySKK/fixed.toml",
+        "[[dictionaries]]\npath = \"base.dic\"\n[[dictionaries]]\npath = \"missing.dic\"\n\
+         [keymap.functions]\ntoggle_kana = [\"#\"]\n",
+    );
+    // Fcitx would translate the messages of the system.
+    unsafe { env::set_var("LC_ALL", "C") };
     for (name, path) in [
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_DATA_HOME", "data"),
@@ -62,13 +70,17 @@ fn types_through_fcitx_and_saves_at_exit() {
          K a k i space space space next previous previous Down s \
          K a k i space space space space next next click:0 \
          K a k i space space space X click:0 n Control+g reset \
-         q a l a Control+j K a mode:2 a mode:4 mode:0",
+         q a l a Control+j K a menu:2 a menu:4 menu:0 \
+         config:broken.toml menu:6 a config:fixed.toml menu:6 a \
+         K a k i space space numbersign menu:6 F1 Control+a",
     )
     .unwrap();
     let mut buffer = vec![0; 1 << 16];
     let length = unsafe { uyskk_harness_run(keys.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
     buffer.truncate(usize::try_from(length).expect("Fcitx did not run"));
-    let answer = String::from_utf8(buffer).unwrap();
+    let answer = String::from_utf8(buffer)
+        .unwrap()
+        .replace(directory.to_str().unwrap(), "DIR");
     assert_eq!(
         answer.lines().collect::<Vec<_>>(),
         [
@@ -140,10 +152,26 @@ fn types_through_fcitx_and_saves_at_exit() {
             "Control+j|1|か感じあ感じ牡蠣下記ア|||あ,あ,あ ひらがな,あ ひらがな",
             "K|1|か感じあ感じ牡蠣下記ア|▽k||",
             "a|1|か感じあ感じ牡蠣下記ア|▽か||",
-            "mode:2|1|か感じあ感じ牡蠣下記ア|||ｱ,ｱ,ｱ 半角カタカナ,ｱ 半角カタカナ",
+            "menu:2|1|か感じあ感じ牡蠣下記ア|||ｱ,ｱ,ｱ 半角カタカナ,ｱ 半角カタカナ",
             "a|1|か感じあ感じ牡蠣下記アｱ|||",
-            "mode:4|1|か感じあ感じ牡蠣下記アｱ|||A,A,A 直接入力,A 直接入力",
-            "mode:0|1|か感じあ感じ牡蠣下記アｱ|||あ,あ,あ ひらがな,あ ひらがな",
+            "menu:4|1|か感じあ感じ牡蠣下記アｱ|||A,A,A 直接入力,A 直接入力",
+            "menu:0|1|か感じあ感じ牡蠣下記アｱ|||あ,あ,あ ひらがな,あ ひらがな",
+            "config:broken.toml|1|か感じあ感じ牡蠣下記アｱ|||あ,あ,あ ひらがな,あ ひらがな",
+            "menu:6|1|か感じあ感じ牡蠣下記アｱ|||uySKK: DIR/config/uySKK/config.toml: TOML parse error at line 1, column 16",
+            "a|1|か感じあ感じ牡蠣下記アｱあ|||",
+            "config:fixed.toml|1|か感じあ感じ牡蠣下記アｱあ|||",
+            "menu:6|1|か感じあ感じ牡蠣下記アｱあ|||uySKK: 設定を再読み込みしました",
+            "a|1|か感じあ感じ牡蠣下記アｱああ|||",
+            "K|1|か感じあ感じ牡蠣下記アｱああ|▽k||",
+            "a|1|か感じあ感じ牡蠣下記アｱああ|▽か||",
+            "k|1|か感じあ感じ牡蠣下記アｱああ|▽かk||",
+            "i|1|か感じあ感じ牡蠣下記アｱああ|▽かき||",
+            "space|1|か感じあ感じ牡蠣下記アｱああ|▼下記||uySKK: DIR/config/uySKK/missing.dic: No such file or directory (os error 2)",
+            "space|1|か感じあ感じ牡蠣下記アｱああ|▼牡蠣||",
+            "numbersign|1|か感じあ感じ牡蠣下記アｱああ牡蠣|||ア,ア,ア カタカナ,ア カタカナ",
+            "menu:6|1|か感じあ感じ牡蠣下記アｱああ牡蠣|||uySKK: 設定を再読み込みしました",
+            "F1|0|か感じあ感じ牡蠣下記アｱああ牡蠣|||uySKK: 設定を再読み込みしました",
+            "Control+a|0|か感じあ感じ牡蠣下記アｱああ牡蠣|||",
         ]
     );
     // Nothing waited for the delayed save, so this is the one at exit.

@@ -1,9 +1,13 @@
+#include <cstdint>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
+#include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/textformatflags.h>
 #include <fcitx/action.h>
@@ -27,6 +31,8 @@
 #include "uyskk.h"
 
 namespace {
+
+constexpr uint64_t NOTICE_MICROSECONDS = 5'000'000;
 
 struct ShelfDeleter {
     void operator()(UyskkShelf *shelf) const { uyskk_shelf_free(shelf); }
@@ -61,6 +67,11 @@ public:
         update();
     }
 
+    void reload() {
+        uyskk_session_reload(session_.get());
+        update();
+    }
+
     void reset() {
         uyskk_session_reset(session_.get());
         update();
@@ -70,6 +81,8 @@ private:
     bool updateIf(bool consumed) {
         if (consumed) {
             update();
+        } else if (noticeTimer_ && uyskk_session_notice(session_.get()).length == 0) {
+            draw();
         }
         return consumed;
     }
@@ -95,6 +108,7 @@ private:
     fcitx::InputContext *context_;
     std::unique_ptr<UyskkSession, SessionDeleter> session_;
     size_t shownMode_;
+    std::unique_ptr<fcitx::EventSourceTime> noticeTimer_;
 };
 
 class Candidate : public fcitx::CandidateWord {
@@ -174,6 +188,18 @@ void Session::draw() {
             panel.setPreedit(preedit);
         }
     }
+    noticeTimer_.reset();
+    if (auto notice = uyskk_session_notice(session).string(); !notice.empty()) {
+        // The panel puts its own preedit right after this.
+        panel.setAuxUp(fcitx::Text(panel.preedit().empty() ? notice : notice + " "));
+        noticeTimer_ = instance_->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + NOTICE_MICROSECONDS, 0,
+            [this](fcitx::EventSourceTime *, uint64_t) {
+                uyskk_session_dismiss_notice(session_.get());
+                draw();
+                return true;
+            });
+    }
     if (page.count > 0) {
         panel.setAuxDown(fcitx::Text(page.position.string()));
         panel.setCandidateList(std::make_unique<Page>(this, session, page));
@@ -204,15 +230,33 @@ private:
     size_t mode_;
 };
 
-// Shows the mode of an input context and opens the menu of all modes.
+class ReloadItem : public fcitx::Action {
+public:
+    explicit ReloadItem(const Sessions &sessions) : sessions_(sessions) {}
+
+    std::string shortText(fcitx::InputContext *) const override { return "設定を再読み込み"; }
+    std::string icon(fcitx::InputContext *) const override { return "view-refresh"; }
+    void activate(fcitx::InputContext *context) override { context->propertyFor(&sessions_)->reload(); }
+
+private:
+    const Sessions &sessions_;
+};
+
+// Shows the mode of an input context and opens the menu of all modes and the reload.
 class ModeStatus : public fcitx::Action {
 public:
-    ModeStatus(const Sessions &sessions, fcitx::UserInterfaceManager &manager) : sessions_(sessions) {
+    ModeStatus(const Sessions &sessions, fcitx::UserInterfaceManager &manager)
+        : sessions_(sessions), reload_(sessions) {
         for (size_t mode = 0; mode < uyskk_mode_count(); ++mode) {
             auto &item = items_.emplace_back(std::make_unique<ModeItem>(sessions, mode));
             manager.registerAction(item.get());
             menu_.addAction(item.get());
         }
+        separator_.setSeparator(true);
+        manager.registerAction(&separator_);
+        menu_.addAction(&separator_);
+        manager.registerAction(&reload_);
+        menu_.addAction(&reload_);
         setMenu(&menu_);
         manager.registerAction("uyskk-mode", this);
     }
@@ -226,6 +270,8 @@ public:
 private:
     const Sessions &sessions_;
     std::vector<std::unique_ptr<ModeItem>> items_;
+    fcitx::SimpleAction separator_;
+    ReloadItem reload_;
     fcitx::Menu menu_;
 };
 
