@@ -12,6 +12,24 @@ pub struct LookupKey<'a> {
     pub okuri: Option<Okuri<'a>>,
 }
 
+/// The reading of the numeric entries for a stem, with each run of ASCII digits replaced by `#`, and the numbers.
+pub fn numeric_key(stem: &str) -> (String, Vec<&str>) {
+    let mut key = String::new();
+    let mut numbers = Vec::new();
+    let mut rest = stem;
+    while let Some(start) = rest.find(|ch: char| ch.is_ascii_digit()) {
+        key.push_str(&rest[..start]);
+        key.push('#');
+        let length = rest[start..]
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(rest.len() - start);
+        numbers.push(&rest[start..start + length]);
+        rest = &rest[start + length..];
+    }
+    key.push_str(rest);
+    (key, numbers)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub text: String,

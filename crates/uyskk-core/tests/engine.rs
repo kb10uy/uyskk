@@ -1566,3 +1566,56 @@ fn leaves_a_sticky_key_to_the_application_in_direct_mode() {
     engine.set_mode(D);
     assert_eq!(consumes(&engine, ";"), [false]);
 }
+
+#[derive(Default)]
+struct Generating {
+    learned: Mutex<Vec<String>>,
+}
+
+impl Dictionary for Generating {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, DictionaryError> {
+        let numbers = uyskk_core::numeric_key(key.stem).1;
+        Ok(self
+            .learned
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|_| !numbers.is_empty())
+            .map(|entry| {
+                let (_, learned) = entry.split_once(' ').unwrap();
+                uyskk_core::Candidate {
+                    source: Some(learned.to_owned()),
+                    ..uyskk_core::Candidate::new(learned.replace("#0", numbers[0]))
+                }
+            })
+            .collect())
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &uyskk_core::Candidate) -> Result<(), DictionaryError> {
+        let source = candidate.source.as_deref().unwrap_or("-");
+        self.learned.lock().unwrap().push(format!("{} {source}", key.stem));
+        Ok(())
+    }
+}
+
+#[test]
+fn registers_a_reading_with_numbers_as_a_numeric_entry() {
+    let mut engine = engine_with(Arc::new(Generating::default()));
+    feed(&mut engine, "Q d a i 1 0 0 SPC");
+    assert_eq!(preedit(&engine), "[登録:だい#]");
+    feed(&mut engine, "Q 1 2");
+    assert_eq!(preedit(&engine), "[登録:だい#]▽12");
+
+    let rows = [
+        ("Q d a i 1 0 0 SPC # 0 b a n n RET", "だい100 #0ばん", "100ばん"),
+        ("Q d a i 1 0 0 SPC h y a k u RET", "だい100 ひゃく", "ひゃく"),
+        ("Q 1 2 h o n SPC # 0 h o n n RET", "12ほん #0ほん", "12ほん"),
+        ("H o g e SPC h o g e RET", "ほげ ほげ", "ほげ"),
+    ];
+    for (keys, learned, committed) in rows {
+        let dictionary = Arc::new(Generating::default());
+        let mut engine = engine_with(dictionary.clone());
+        assert_eq!(feed(&mut engine, keys), committed, "{keys}");
+        assert_eq!(*dictionary.learned.lock().unwrap(), [learned], "{keys}");
+    }
+}

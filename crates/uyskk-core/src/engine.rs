@@ -2,7 +2,7 @@ use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crate::{
     config::{Config, Function},
-    dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, Okuri},
+    dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, Okuri, numeric_key},
     kana::{okuri_consonant, to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
     key::{Key, KeyEvent},
 };
@@ -428,7 +428,7 @@ impl Engine {
         let registrations = self.registrations.iter().map(|registration| {
             let source = registration.origin.source();
             Registering {
-                reading: source.reading.clone(),
+                reading: numeric_key(&source.reading).0,
                 okuri: source.okuri.as_ref().map(|okuri| okuri.kana.clone()),
                 text: registration.text.clone(),
             }
@@ -971,11 +971,23 @@ impl Engine {
             return;
         }
         let source = registration.origin.source();
-        let candidate = Candidate::new(registration.text);
-        if let Err(error) = self.dictionary.learn(&source.key(), &candidate) {
+        let key = source.key();
+        let candidate = Candidate {
+            source: Some(registration.text.clone()),
+            ..Candidate::new(registration.text)
+        };
+        if let Err(error) = self.dictionary.learn(&key, &candidate) {
             result.error = Some(error);
         }
-        result.committed.push_str(&candidate.text);
+        let generated = (numeric_key(key.stem).0 != key.stem)
+            .then(|| self.dictionary.lookup(&key).ok())
+            .flatten()
+            .and_then(|candidates| {
+                candidates
+                    .into_iter()
+                    .find(|generated| generated.source == candidate.source)
+            });
+        result.committed.push_str(&generated.unwrap_or(candidate).text);
         result.committed.push_str(&self.mode.kana(source.okuri_kana()));
     }
 

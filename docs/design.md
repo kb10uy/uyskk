@@ -99,7 +99,7 @@ Numbers typed in a reading are converted through entries that have `#` in their 
 
 - `#3`, `#5` and `#8` ignore leading zeros. `#3` leaves out the 一 before 十, 百 and 千 but not before 万 and the units above it, as DDSKK does: `11000` is `一万千`.
 - A candidate of a numeric entry carries the entry as its source. Learning it promotes the entry under the numeric reading, so `#3回` comes first for every number afterwards. Forgetting works the same way.
-- A registered word is learned under the reading as typed, since it has no source. It does not stand for other numbers.
+- A word registered for a reading with numbers is its own source, so it is learned as typed under the numeric reading, as DDSKK and CorvusSKK do. `第#3` registered for `だい100` is learned under `だい#` and converts every number afterwards. A word without `#` and a digit, such as `第100`, is learned there too and is offered unchanged for every number.
 
 The shelf puts `Numeric` around the dictionaries it serves, and the REPL does the same.
 

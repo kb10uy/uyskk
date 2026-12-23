@@ -1,4 +1,4 @@
-use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
+use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey, numeric_key};
 
 use crate::merge;
 
@@ -28,23 +28,6 @@ const MYRIADS: [&str; 17] = [
 
 /// Converts the numbers typed in a reading through the entries that have `#` in their place, as DDSKK does.
 pub struct Numeric<D>(pub D);
-
-fn numeric_key(stem: &str) -> (String, Vec<&str>) {
-    let mut key = String::new();
-    let mut numbers = Vec::new();
-    let mut rest = stem;
-    while let Some(start) = rest.find(|ch: char| ch.is_ascii_digit()) {
-        key.push_str(&rest[..start]);
-        key.push('#');
-        let length = rest[start..]
-            .find(|ch: char| !ch.is_ascii_digit())
-            .unwrap_or(rest.len() - start);
-        numbers.push(&rest[start..start + length]);
-        rest = &rest[start + length..];
-    }
-    key.push_str(rest);
-    (key, numbers)
-}
 
 fn positional(
     digits: &str,
@@ -305,5 +288,25 @@ mod tests {
         assert_eq!(texts(&personal, "5かい"), ["5階"]);
         dictionary.forget(&key, &chosen).unwrap();
         assert!(texts(&personal, "#かい").is_empty());
+    }
+
+    #[test]
+    fn learns_a_registered_word_under_the_numeric_reading() {
+        let personal = Arc::new(PersonalDictionary::default());
+        let dictionary = Numeric(Arc::clone(&personal));
+        let key = LookupKey {
+            stem: "だい100",
+            okuri: None,
+        };
+        for word in ["第100", "第#1"] {
+            let registered = Candidate {
+                source: Some(word.to_owned()),
+                ..Candidate::new(word)
+            };
+            dictionary.learn(&key, &registered).unwrap();
+        }
+        assert_eq!(texts(&personal, "だい#"), ["第#1", "第100"]);
+        assert!(texts(&personal, "だい100").is_empty());
+        assert_eq!(texts(&dictionary, "だい7"), ["第７", "第100"]);
     }
 }

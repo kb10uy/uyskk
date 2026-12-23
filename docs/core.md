@@ -267,8 +267,9 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 
 A registration suspends the conversion that had no candidate to offer and starts a normal state inside it. The word is typed there with everything the engine can do, including conversions and further registrations. Text that would be committed joins the word instead of going to the application.
 
-- The preedit shows each registration as `[登録:reading]` followed by its word, the outermost first, and then the conversion in progress. An okurigana follows the reading after `*`.
+- The preedit shows each registration as `[登録:reading]` followed by its word, the outermost first, and then the conversion in progress. An okurigana follows the reading after `*`. A reading with numbers shows each run of ASCII digits as `#`, as DDSKK and CorvusSKK do, since that is the reading the word is registered for: `Q d a i 1 0 0 SPC` shows `[登録:だい#]`.
 - While nothing is being composed, `Enter` registers the word. The dictionary learns it for the key of the suspended conversion, and the word is committed with the okurigana, to the registration outside or to the application.
+- For a reading with numbers, the engine then looks up the key again and commits the candidate that the word generated, if there is one. A word registered as `第#3` for `だい100` commits `第百`.
 - `Enter` does nothing while the word starts or ends with whitespace and has other characters, so that such a word is never learned. `Backspace` can remove what is at the end.
 - `Enter` with a word that has nothing but whitespace and `Cancel` end the registration without a word, so that a blank word is never learned either. An unknown reading returns to ▽ with its okurigana joined, and a candidate list returns to ▼ where it was.
 - `Backspace` removes the last character of the word.
@@ -333,7 +334,7 @@ pub struct Okuri<'a> {
 - `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
 - `complete` returns the readings without okurigana that are longer than the prefix and start with it, in the order to offer them. A dictionary that cannot complete returns none, which is the default. Among the dictionaries uySKK reads, only the personal dictionary completes.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
-- A candidate that a dictionary generated from an entry carries the text of the entry as `source`. The engine passes the candidate back as it is to `learn` and `forget`, and the dictionary keeps the entry instead of the text, so that `#1回` is learned rather than `１２回`. A registered word has no source.
+- A candidate that a dictionary generated from an entry carries the text of the entry as `source`. The engine passes the candidate back as it is to `learn` and `forget`, and the dictionary keeps the entry instead of the text, so that `#1回` is learned rather than `１２回`. A registered word is its own source.
 - `MemoryDictionary` is a small implementation for tests and tools. Its keys are in SKK style, the stem followed by the okurigana consonant. It completes from all of its keys without okurigana.
 
 ## Configuration data
