@@ -148,7 +148,7 @@ During development the registered path is a staging directory, not the build out
 
 The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
 
-Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build.
+Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build. The two share the configuration and the personal dictionary, and their servers do not know of each other, so only one of them should be in use at a time: the server that saves later overwrites what the other learned.
 
 Every COM method catches panics, because unwinding out of one aborts the application. Logs go to `OutputDebugStringW`, because a sandboxed application cannot write files.
 

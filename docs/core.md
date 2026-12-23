@@ -67,7 +67,7 @@ Dispatch decides what a key means in the current state. It reads the input mode,
 
 `would_consume` answers "would `process_key` do anything", not "is this an SKK key". A Windows frontend asks this question before it handles a key, and a key it declines may never be delivered. The engine therefore cannot commit text and let the same key through.
 
-A command is either a keymap function or a text input. The state machine receives commands, never keys. Operations that carry data, such as pasting text, will become new commands.
+A command is either a keymap function or a text input. The state machine receives commands, never keys. Pasted text does not come from a key, so it has a call of its own instead of a command.
 
 ### Consumption rules
 
@@ -238,7 +238,7 @@ pub struct Okuri<'a> {
 
 - `uyskk-core` owns the trait. Dictionary crates implement it.
 - The call is synchronous and returns owned candidates, so an implementation may sit behind another process.
-- An empty list means the word is unknown. An error means the lookup failed. Dictionary registration will start only for the former.
+- An empty list means the word is unknown. An error means the lookup failed. Dictionary registration starts only for the former.
 - `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
 - `MemoryDictionary` is a small implementation for tests and tools. Its keys are SKK style: the stem followed by the okurigana consonant.
