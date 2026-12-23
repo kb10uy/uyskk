@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod learning;
+mod log;
 mod serve;
 mod settings;
 
@@ -13,9 +14,17 @@ fn run() -> std::io::Result<std::convert::Infallible> {
 
     use uyskk_protocol::pipe::{self, Listener};
 
+    use uyskk_dictionary::DictionaryStack;
+
     use crate::{
-        learning::Loading,
+        learning::{Loading, Refusing},
         settings::{Directories, Settings},
+    };
+
+    const LOG: &str = if cfg!(debug_assertions) {
+        "server-dev.log"
+    } else {
+        "server.log"
     };
 
     const SAVE_DELAY: Duration = Duration::from_secs(2);
@@ -24,18 +33,28 @@ fn run() -> std::io::Result<std::convert::Infallible> {
     let mut listener =
         Listener::bind(&name).map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))?;
     let directories = Directories::find()?;
-    let settings = Settings::load(&directories.config).unwrap_or_else(|error| {
-        let path = directories.config.join("config.toml");
-        eprintln!("uyskk-server: {}: {error}", path.display());
-        Settings::default()
+    log::open(&directories.cache.join(LOG));
+    let settings = Settings::load(&directories.config).map_err(|error| {
+        let reason = format!("{}: {error}", directories.config.join("config.toml").display());
+        log::report(reason.clone());
+        reason
     });
-    let frontend = Arc::new(settings.frontend());
+    let frontend = match &settings {
+        Ok(settings) => settings.frontend(),
+        Err(_) => Settings::default().frontend(),
+    };
+    let frontend = Arc::new(frontend);
     let dictionaries = Arc::new(Loading::default());
     let loading = Arc::clone(&dictionaries);
     thread::spawn(move || {
-        loading.finish(learning::open(&settings, &directories, SAVE_DELAY, |warning| {
-            eprintln!("uyskk-server: {warning}");
-        }));
+        loading.finish(match settings {
+            Ok(settings) => learning::open(&settings, &directories, SAVE_DELAY, log::report),
+            Err(reason) => {
+                let mut refusing = DictionaryStack::default();
+                refusing.push(Refusing(reason));
+                refusing
+            }
+        });
     });
     loop {
         let stream = listener.accept()?;
@@ -54,6 +73,6 @@ fn run() -> std::io::Result<std::convert::Infallible> {
 
 fn main() -> ExitCode {
     let Err(error) = run();
-    eprintln!("uyskk-server: {error}");
+    log::report(error.to_string());
     ExitCode::FAILURE
 }

@@ -122,6 +122,22 @@ impl Dictionary for Unavailable {
     }
 }
 
+pub struct Refusing(pub String);
+
+impl Dictionary for Refusing {
+    fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        Err(DictionaryError::new(self.0.clone()))
+    }
+
+    fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
+        Err(DictionaryError::new(self.0.clone()))
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.learn(key, candidate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -200,6 +216,7 @@ mod tests {
         let directories = Directories {
             config: directory.join("config"),
             data: directory.join("data"),
+            cache: directory.join("cache"),
         };
         fs::create_dir_all(&directories.config).unwrap();
         fs::write(directories.config.join("base.dic"), "かんじ /漢字;文字/幹事/感じ/\n").unwrap();
@@ -235,6 +252,7 @@ mod tests {
         let directories = Directories {
             config: directory.clone(),
             data: directory.clone(),
+            cache: directory.clone(),
         };
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("personal.dic"), [b'a', 0x80, 0x80]).unwrap();
@@ -258,6 +276,16 @@ mod tests {
         dictionaries.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         loading.finish(dictionaries);
         assert_eq!(asked.join().unwrap(), ["漢字"]);
+    }
+
+    #[test]
+    fn a_refusing_dictionary_answers_everything_with_its_reason() {
+        let mut dictionaries = DictionaryStack::default();
+        dictionaries.push(Refusing("config.toml: malformed".to_owned()));
+        let error = Err(DictionaryError::new("config.toml: malformed"));
+        assert_eq!(dictionaries.lookup(&key("かんじ")), error.clone().map(|()| Vec::new()));
+        assert_eq!(dictionaries.learn(&key("かんじ"), &Candidate::new("漢字")), error);
+        assert_eq!(dictionaries.forget(&key("かんじ"), &Candidate::new("漢字")), error);
     }
 
     #[test]

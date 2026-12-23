@@ -64,6 +64,7 @@ pub struct DictionaryFile {
 pub struct Directories {
     pub config: PathBuf,
     pub data: PathBuf,
+    pub cache: PathBuf,
 }
 
 impl Directories {
@@ -72,6 +73,7 @@ impl Directories {
         Ok(Self {
             config: base.config_dir().join("uySKK"),
             data: base.data_dir().join("uySKK"),
+            cache: base.cache_dir().join("uySKK"),
         })
     }
 }
@@ -172,6 +174,7 @@ mod tests {
         let directories = Directories {
             config: directory.clone(),
             data: "elsewhere".into(),
+            cache: "nowhere".into(),
         };
         assert_eq!(settings.personal_path(&directories), directory.join("learned.dic"));
         assert_eq!(
