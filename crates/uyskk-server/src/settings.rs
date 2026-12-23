@@ -146,10 +146,14 @@ impl Settings {
     }
 
     pub fn personal_path(&self, directories: &Directories) -> PathBuf {
-        match &self.personal_dictionary {
+        let mut path = match &self.personal_dictionary {
             Some(file) => directories.config.join(&file.path),
             None => directories.data.join("personal.dic"),
+        };
+        if cfg!(debug_assertions) {
+            path.add_extension("dev");
         }
+        path
     }
 
     pub fn open_dictionaries(&self, directory: &Path, mut warn: impl FnMut(String)) -> DictionaryStack {
@@ -225,10 +229,21 @@ mod tests {
             data: "elsewhere".into(),
             cache: "nowhere".into(),
         };
-        assert_eq!(settings.personal_path(&directories), directory.join("learned.dic"));
+        assert_eq!(
+            settings.personal_path(&directories),
+            directory.join(if cfg!(debug_assertions) {
+                "learned.dic.dev"
+            } else {
+                "learned.dic"
+            })
+        );
         assert_eq!(
             Settings::default().personal_path(&directories),
-            PathBuf::from("elsewhere").join("personal.dic")
+            PathBuf::from("elsewhere").join(if cfg!(debug_assertions) {
+                "personal.dic.dev"
+            } else {
+                "personal.dic"
+            })
         );
         fs::remove_dir_all(directory).unwrap();
     }

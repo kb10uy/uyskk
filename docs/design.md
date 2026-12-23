@@ -161,7 +161,7 @@ During development the registered path is a staging directory, not the build out
 
 The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
 
-Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build. The two share the configuration and the personal dictionary, and their servers do not know of each other, so only one of them should be in use at a time: the server that saves later overwrites what the other learned.
+Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build. The two share the configuration. A debug server appends `.dev` to the personal dictionary filename, including a custom filename, so the two servers save independently. Existing release files stay in place.
 
 Every COM method catches panics, because unwinding out of one aborts the application. Logs go to `OutputDebugStringW`, because a sandboxed application cannot write files.
 
@@ -303,7 +303,7 @@ On Windows the configuration directory is `%APPDATA%\uySKK\`, in the roaming app
 | `init.lua` | Lua extension initialization |
 | `lua/` | User-defined Lua modules |
 
-The personal dictionary is `personal.dic` in the data directory: `%APPDATA%\uySKK\` on Windows, which is also the configuration directory, and `$XDG_DATA_HOME/uySKK/`, or `~/.local/share/uySKK/`, on other platforms. `config.toml` can name another file, relative to the configuration directory.
+The personal dictionary is `personal.dic` in the data directory: `%APPDATA%\uySKK\` on Windows, which is also the configuration directory, and `$XDG_DATA_HOME/uySKK/`, or `~/.local/share/uySKK/`, on other platforms. `config.toml` can name another file, relative to the configuration directory. Debug builds use `personal.dic.dev` by default.
 
 ```toml
 [personal_dictionary]

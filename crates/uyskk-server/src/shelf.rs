@@ -141,6 +141,11 @@ mod tests {
     use super::*;
     use crate::serve::serve;
 
+    const PERSONAL: &str = if cfg!(debug_assertions) {
+        "personal.dic.dev"
+    } else {
+        "personal.dic"
+    };
     const LONG: Duration = Duration::from_secs(60);
 
     fn scratch(name: &str) -> PathBuf {
@@ -203,7 +208,7 @@ mod tests {
         shelf.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
         assert_eq!(texts(&shelf, "かんじ"), ["感じ", "漢字", "幹事"]);
         drop(shelf);
-        wait_for(&directory.join("data").join("personal.dic"));
+        wait_for(&directory.join("data").join(PERSONAL));
 
         let shelf = open(&directory, |warning| panic!("{warning}"));
         assert_eq!(texts(&shelf, "かんじ"), ["感じ", "漢字", "幹事"]);
@@ -233,7 +238,7 @@ mod tests {
         assert_eq!(shelf.settings().page_size, 3);
         assert_eq!(texts(&shelf, "かんじ"), ["幹事"]);
         assert_eq!(texts(&shelf, "とうろく"), ["登録"]);
-        assert!(!directory.join("data").join("personal.dic").exists());
+        assert!(!directory.join("data").join(PERSONAL).exists());
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -308,7 +313,7 @@ mod tests {
     #[test]
     fn a_personal_dictionary_that_cannot_be_read_is_left_alone_and_tried_again() {
         let directory = scratch("broken");
-        let path = directory.join("data").join("personal.dic");
+        let path = directory.join("data").join(PERSONAL);
         fs::create_dir_all(directory.join("data")).unwrap();
         fs::write(&path, [b'a', 0x80, 0x80]).unwrap();
         let shelf = open(&directory, |_| {});
