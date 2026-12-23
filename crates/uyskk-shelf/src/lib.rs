@@ -35,6 +35,7 @@ fn personal_key(path: &Path) -> PathBuf {
 struct Served {
     settings: FrontendSettings,
     dictionaries: Arc<Loading>,
+    unread: Arc<Mutex<Vec<String>>>,
 }
 
 pub struct Shelf {
@@ -56,6 +57,7 @@ impl Shelf {
             served: RwLock::new(Served {
                 settings: Settings::default().frontend(),
                 dictionaries: Arc::clone(&refusing),
+                unread: Arc::default(),
             }),
         };
         if let Err(reason) = shelf.reload() {
@@ -76,6 +78,12 @@ impl Shelf {
         served.settings.clone()
     }
 
+    /// Take the reason why a dictionary was left out, one for each. They are known once a lookup has been answered.
+    pub fn take_unread(&self) -> Option<String> {
+        let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
+        served.unread.lock().unwrap_or_else(PoisonError::into_inner).pop()
+    }
+
     pub fn reload(&self) -> Result<(), String> {
         let mut personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
         let settings = Settings::load(&self.directories.config).map_err(|error| {
@@ -93,14 +101,17 @@ impl Shelf {
             },
         };
         let loading = Arc::new(Loading::default());
+        let unread = Arc::new(Mutex::default());
         *self.served.write().unwrap_or_else(PoisonError::into_inner) = Served {
             settings: settings.frontend(),
             dictionaries: Arc::clone(&loading),
+            unread: Arc::clone(&unread),
         };
         let directory = self.directories.config.clone();
         let warn = self.warn;
         thread::spawn(move || {
-            let mut dictionaries = settings.open_dictionaries(&directory, warn);
+            let (mut dictionaries, reasons) = settings.open_dictionaries(&directory, warn);
+            *unread.lock().unwrap_or_else(PoisonError::into_inner) = reasons;
             dictionaries.push(learner);
             loading.finish(dictionaries);
         });
@@ -239,6 +250,24 @@ mod tests {
         assert_eq!(texts(&shelf, "かんじ"), ["幹事"]);
         assert_eq!(texts(&shelf, "とうろく"), ["登録"]);
         assert!(!directory.join("data").join(PERSONAL).exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_dictionary_that_cannot_be_read_is_told_once_for_every_reading() {
+        let directory = scratch("unread");
+        fs::write(directory.join("config").join("base.dic"), "かんじ /漢字/\n").unwrap();
+        configure(
+            &directory,
+            "[[dictionaries]]\npath = \"missing.dic\"\n[[dictionaries]]\npath = \"base.dic\"\n",
+        );
+        let shelf = open(&directory, |_| {});
+        for _ in 0..2 {
+            assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+            assert!(shelf.take_unread().unwrap().contains("missing.dic: "));
+            assert_eq!(shelf.take_unread(), None);
+            shelf.reload().unwrap();
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

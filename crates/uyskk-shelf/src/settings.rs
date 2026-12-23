@@ -156,8 +156,10 @@ impl Settings {
         path
     }
 
-    pub fn open_dictionaries(&self, directory: &Path, mut warn: impl FnMut(String)) -> DictionaryStack {
+    /// Open what can be read, and say why the rest cannot.
+    pub fn open_dictionaries(&self, directory: &Path, mut warn: impl FnMut(String)) -> (DictionaryStack, Vec<String>) {
         let mut stack = DictionaryStack::default();
+        let mut unread = Vec::new();
         for file in &self.dictionaries {
             let path = directory.join(&file.path);
             let loaded = SkkDictionary::load(&path, file.encoding.as_deref(), |line, reason| {
@@ -165,10 +167,14 @@ impl Settings {
             });
             match loaded {
                 Ok(dictionary) => stack.push(dictionary),
-                Err(error) => warn(format!("{}: {error}", path.display())),
+                Err(error) => {
+                    let reason = format!("{}: {error}", path.display());
+                    warn(reason.clone());
+                    unread.push(reason);
+                }
             }
         }
-        stack
+        (stack, unread)
     }
 }
 
@@ -383,7 +389,9 @@ mod tests {
             ..Settings::default()
         };
         let mut warnings = Vec::new();
-        let stack = settings.open_dictionaries(&directory, |warning| warnings.push(warning));
+        let stack = settings
+            .open_dictionaries(&directory, |warning| warnings.push(warning))
+            .0;
         assert_eq!(texts(&stack, "かんじ"), ["感じ", "漢字", "幹事"]);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].contains("base.utf8:2: "), "{warnings:?}");
