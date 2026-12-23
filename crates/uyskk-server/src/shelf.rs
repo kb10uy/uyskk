@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, RwLock},
     thread,
     time::Duration,
@@ -17,6 +17,21 @@ use crate::{
 };
 
 type Personal = Arc<dyn Dictionary + Send + Sync>;
+
+// Resolve aliases even before the first save creates the file.
+fn personal_key(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(mut resolved) = ancestor.canonicalize() {
+            if let Ok(rest) = path.strip_prefix(ancestor)
+                && !rest.as_os_str().is_empty()
+            {
+                resolved.push(rest);
+            }
+            return resolved;
+        }
+    }
+    path.to_owned()
+}
 
 struct Served {
     settings: FrontendSettings,
@@ -90,10 +105,11 @@ impl Service for Shelf {
             reason
         })?;
         let path = settings.personal_path(&self.directories);
-        let learner = match personal.get(&path) {
+        let key = personal_key(&path);
+        let learner = match personal.get(&key) {
             Some(learner) => Arc::clone(learner),
             None => match learning::open_personal(&path, self.save_delay, self.warn) {
-                Ok(learner) => Arc::clone(personal.entry(path).or_insert(Arc::new(learner))),
+                Ok(learner) => Arc::clone(personal.entry(key).or_insert(Arc::new(learner))),
                 Err(reason) => Arc::new(Unavailable(reason)),
             },
         };
@@ -116,9 +132,7 @@ impl Service for Shelf {
 #[cfg(test)]
 mod tests {
     use std::{
-        env, fs,
-        path::Path,
-        process,
+        env, fs, process,
         time::{Duration, Instant},
     };
 
@@ -308,6 +322,19 @@ mod tests {
         shelf.reload().unwrap();
         shelf.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字", "感じ"]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn aliases_share_changes_before_the_first_save() {
+        let directory = scratch("alias");
+        configure(&directory, "[personal_dictionary]\npath = \"learned.dic\"\n");
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        shelf.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        configure(&directory, "[personal_dictionary]\npath = \"../config/learned.dic\"\n");
+        shelf.reload().unwrap();
+        assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+        assert_eq!(shelf.personal.lock().unwrap().len(), 1);
         fs::remove_dir_all(directory).unwrap();
     }
 
