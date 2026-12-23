@@ -53,10 +53,10 @@ use crate::ui::{
     placement,
 };
 use crate::{
-    dictionary::ServerDictionary,
+    dictionary::{ServerDictionary, ensure_server_running},
     guard,
     input::{clipboard, key, mode},
-    log, server,
+    log,
     thread_bound::ThreadBound,
 };
 
@@ -159,7 +159,7 @@ impl TextService_Impl {
             Ok(()) => notice::RELOADED.to_owned(),
             Err(error) => {
                 log(&format!("reloading failed: {error}"));
-                server::ensure_running();
+                ensure_server_running();
                 notice::text(&error.to_string())
             }
         };
@@ -430,7 +430,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             if let Some(error) = &result.error {
                 log(&format!("dictionary request failed: {error}"));
-                server::ensure_running();
+                ensure_server_running();
             }
             if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {
                 log(&format!("update failed: {error}"));

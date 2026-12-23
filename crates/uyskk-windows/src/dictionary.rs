@@ -1,3 +1,7 @@
+mod server;
+
+pub(crate) use server::ensure_running as ensure_server_running;
+
 use std::{
     io::{self, ErrorKind},
     sync::{Mutex, MutexGuard, PoisonError},

@@ -4,7 +4,6 @@ pub mod dictionary;
 mod identity;
 mod input;
 mod register;
-mod server;
 mod thread_bound;
 mod tsf;
 pub mod ui;

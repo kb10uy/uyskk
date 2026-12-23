@@ -39,7 +39,7 @@ impl TextService_Impl {
 impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Activate(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32) -> Result<()> {
         guard(|| {
-            server::ensure_running();
+            ensure_server_running();
             self.shows_chip_on_focus();
             let thread_manager = thread_manager.ok()?.clone();
             let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
