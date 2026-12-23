@@ -87,8 +87,16 @@ fn save_when_quiet(
                 break;
             }
         }
-        if let Err(error) = dictionary.save() {
+        while let Err(error) = dictionary.save() {
             report(error);
+            let failed = Instant::now();
+            while let Some(wait) = delay.checked_sub(failed.elapsed()) {
+                match changes.recv_timeout(wait) {
+                    Ok(()) => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
         }
     }
 }
@@ -200,6 +208,21 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(learner.lookup(&key("かんじ")).unwrap().len(), 2);
         assert!(wait_for(&path).contains("かんじ /感じ/漢字/\n"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn retries_after_a_write_failure_without_another_change() {
+        let directory = scratch("retry");
+        let path = directory.join("personal.dic");
+        let dictionary = PersonalDictionary::open(&path, |_, e| panic!("{e}")).unwrap();
+        fs::create_dir_all(&path).unwrap();
+        let blocked = path.clone();
+        let learner = Learner::start(dictionary, Duration::from_millis(20), move |_| {
+            fs::remove_dir(&blocked).unwrap();
+        });
+        learner.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        assert!(wait_for(&path).contains("かんじ /漢字/"));
         fs::remove_dir_all(directory).unwrap();
     }
 
