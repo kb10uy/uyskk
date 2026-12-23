@@ -7,8 +7,20 @@ $ErrorActionPreference = 'Stop'
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
 $build = Join-Path $root 'target\release'
+$x86 = 'i686-pc-windows-msvc'
 $target = Join-Path $env:ProgramFiles 'uySKK'
-$dll = Join-Path $target 'uyskk_windows.dll'
+$libraries = @(
+    @{
+        Name = 'uyskk_windows32'
+        Source = Join-Path $root "target\$x86\release\uyskk_windows.dll"
+        Regsvr32 = Join-Path $env:SystemRoot 'SysWOW64\regsvr32.exe'
+    },
+    @{
+        Name = 'uyskk_windows'
+        Source = Join-Path $build 'uyskk_windows.dll'
+        Regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
+    }
+)
 $server = Join-Path $target 'uyskk-server.exe'
 $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'uySKK'
@@ -20,9 +32,15 @@ function Test-Administrator {
 }
 
 function Invoke-Regsvr32([string[]]$Options) {
-    $process = Start-Process regsvr32.exe -ArgumentList ($Options + '/s', "`"$dll`"") -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-        throw "regsvr32 exited with $($process.ExitCode)."
+    foreach ($library in $libraries) {
+        $dll = Join-Path $target "$($library.Name).dll"
+        if (-not (Test-Path $dll)) {
+            continue
+        }
+        $process = Start-Process $library.Regsvr32 -ArgumentList ($Options + '/s', "`"$dll`"") -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+            throw "regsvr32 exited with $($process.ExitCode) for $dll."
+        }
     }
 }
 
@@ -38,10 +56,13 @@ function Install-Files {
         New-Item -ItemType Directory $target | Out-Null
     }
     Get-ChildItem $target -Filter '*.old' | Remove-Item -ErrorAction SilentlyContinue
-    if (Test-Path $dll) {
-        Rename-Item $dll "uyskk_windows.$(Get-Date -Format yyyyMMddHHmmssfff).old"
+    foreach ($library in $libraries) {
+        $dll = Join-Path $target "$($library.Name).dll"
+        if (Test-Path $dll) {
+            Rename-Item $dll "$($library.Name).$(Get-Date -Format yyyyMMddHHmmssfff).old"
+        }
+        Copy-Item $library.Source $dll
     }
-    Copy-Item (Join-Path $build 'uyskk_windows.dll') $dll
     Stop-Server
     Copy-Item (Join-Path $build 'uyskk-server.exe') $server
     Invoke-Regsvr32 @()
@@ -49,9 +70,7 @@ function Install-Files {
 }
 
 function Uninstall-Files {
-    if (Test-Path $dll) {
-        Invoke-Regsvr32 '/u'
-    }
+    Invoke-Regsvr32 '/u'
     Remove-ItemProperty -Path $run -Name $runName -ErrorAction SilentlyContinue
     Stop-Server
     if (-not (Test-Path $target)) {
@@ -69,6 +88,10 @@ if (-not $Uninstall -and -not $Elevated) {
     cargo build --release --package uyskk-windows --package uyskk-server
     if ($LASTEXITCODE -ne 0) {
         throw 'The build failed.'
+    }
+    cargo build --release --target $x86 --package uyskk-windows
+    if ($LASTEXITCODE -ne 0) {
+        throw "The 32-bit build failed. It needs: rustup target add $x86"
     }
 }
 

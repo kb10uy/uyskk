@@ -178,7 +178,7 @@ impl Popup {
             )
         }?;
         unsafe {
-            SetWindowLongPtrW(window, GWLP_USERDATA, ptr::from_ref(shared.as_ref()) as isize);
+            SetWindowLongPtrW(window, GWLP_USERDATA, ptr::from_ref(shared.as_ref()) as _);
             let corners = DWMWCP_ROUNDSMALL;
             let _ = DwmSetWindowAttribute(
                 window,

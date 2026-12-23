@@ -161,7 +161,11 @@ Every COM method catches panics, because unwinding out of one aborts the applica
 - A release server has no console, so the log file is where its reports are found.
 - With `-Uninstall` the script unregisters the DLL, removes the `Run` entry, stops the server, and deletes the files, leaving those that running applications still hold. It does not touch the configuration or the personal dictionary.
 
-A 32-bit DLL is left for later.
+A 32-bit application loads a 32-bit DLL, so the frontend is also built for `i686-pc-windows-msvc`, which `rustup target add` has to install once.
+
+- Both DLLs have the same CLSID and profile, and each registers itself with the `regsvr32` of its own kind, the 32-bit one in the 32-bit view of the registry. The scripts register the 32-bit DLL first.
+- The 32-bit DLL is staged and installed beside the other one as `uyskk_windows32.dll`, so that it finds the same server in its own directory. There is one server, a 64-bit one, and the messages do not depend on the width of a pointer.
+- `deploy.ps1` and `install.ps1` build, copy, and register both.
 
 The DLL registers a category only once the service supports it, so the registration has to be repeated when one is added.
 
