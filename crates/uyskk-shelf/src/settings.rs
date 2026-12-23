@@ -341,7 +341,7 @@ mod tests {
             ("[keymap.functions]\ncommit = \"C-j\"\n", "expected a sequence"),
             (
                 "[keymap.functions]\ncommit = [\"C-j\"]\nenter = [\"C-j\"]\n",
-                "C-j is bound to more than one function",
+                "C-j is bound to more than one function in the same state",
             ),
             (
                 "[keymap.conversion_points]\nSS = \"s\"\n",

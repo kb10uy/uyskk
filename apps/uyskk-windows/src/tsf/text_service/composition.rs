@@ -36,13 +36,13 @@ impl TextService_Impl {
         context: &ITfContext,
         input: &Rc<Input>,
         committed: &[u16],
-        preedit: &[u16],
+        (preedit, caret): (&[u16], usize),
         page: Option<&Page>,
     ) -> Result<()> {
         let state = self.state.get();
         let input_attribute = self.activation(|activation| activation.input_attribute)?;
         let current = Rc::ptr_eq(input, &state.input.borrow());
-        let preedit = if current { preedit } else { &[] };
+        let (preedit, caret) = if current { (preedit, caret) } else { (&[][..], 0) };
         let existing = input.composition.borrow().clone();
         let composition = match existing {
             Some(composition) => composition,
@@ -69,6 +69,12 @@ impl TextService_Impl {
                 attribute.SetValue(cookie, &composition.GetRange()?, &value)?;
             }
             range.Collapse(cookie, TF_ANCHOR_END)?;
+            let back = preedit.len().saturating_sub(caret) as i32;
+            if back > 0 {
+                let mut shifted = 0;
+                range.ShiftStart(cookie, -back, &mut shifted, ptr::null())?;
+                range.Collapse(cookie, TF_ANCHOR_START)?;
+            }
             select(context, cookie, range)?;
             if preedit.is_empty() {
                 input.composition.borrow_mut().take();

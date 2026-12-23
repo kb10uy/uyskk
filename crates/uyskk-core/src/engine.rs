@@ -69,6 +69,17 @@ impl fmt::Display for Preedit {
     }
 }
 
+impl Preedit {
+    /// The UTF-8 byte offset of the caret in the text that `Display` writes.
+    pub fn cursor(&self) -> usize {
+        let length = self.to_string().len();
+        match &self.conversion {
+            Conversion::Composing { reading, cursor, .. } => length - (reading.len() - cursor),
+            _ => length,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conversion {
     Normal {
@@ -78,6 +89,7 @@ pub enum Conversion {
         reading: String,
         okuri: Option<String>,
         pending: String,
+        cursor: usize,
     },
     Selecting {
         candidate: String,
@@ -97,12 +109,14 @@ impl fmt::Display for Conversion {
                 reading,
                 okuri,
                 pending,
+                cursor,
             } => {
-                write!(f, "▽{reading}")?;
+                let (before, after) = reading.split_at(*cursor);
+                write!(f, "▽{before}")?;
                 if let Some(okuri) = okuri {
                     write!(f, "*{okuri}")?;
                 }
-                f.write_str(pending)
+                write!(f, "{pending}{after}")
             }
             Self::Selecting { candidate, okuri } => write!(f, "▼{candidate}{okuri}"),
             Self::Purging { candidate, okuri } => write!(f, "▼{candidate}{okuri}[削除?(Y/n)]"),
@@ -134,14 +148,32 @@ struct Composing {
     reading: String,
     okuri: Option<OkuriInput>,
     abbrev: bool,
+    cursor: usize,
 }
 
 impl Composing {
-    fn push(&mut self, kana: &str) {
+    fn new(reading: String, abbrev: bool) -> Self {
+        Self {
+            cursor: reading.len(),
+            reading,
+            okuri: None,
+            abbrev,
+        }
+    }
+
+    fn insert(&mut self, kana: &str) {
         match &mut self.okuri {
             Some(okuri) => okuri.kana.push_str(kana),
-            None => self.reading.push_str(kana),
+            None => {
+                self.reading.insert_str(self.cursor, kana);
+                self.cursor += kana.len();
+            }
         }
+    }
+
+    fn replace(&mut self, reading: String) {
+        self.cursor = reading.len();
+        self.reading = reading;
     }
 
     fn okuri_kana(&self) -> &str {
@@ -162,6 +194,7 @@ impl Composing {
         if let Some(okuri) = self.okuri.take() {
             self.reading.push_str(&okuri.kana);
         }
+        self.cursor = self.reading.len();
         self
     }
 }
@@ -313,8 +346,8 @@ impl Engine {
         self.completion = None;
         match &mut self.state {
             State::Composing(composing) if composing.okuri.is_none() => {
-                composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
-                composing.reading.push_str(&text);
+                composing.insert(&self.config.romaji.flush(&mut self.pending));
+                composing.insert(&text);
             }
             State::Composing(_) | State::Purging(_) => {}
             State::Normal | State::Selecting(_) => {
@@ -371,6 +404,7 @@ impl Engine {
                     reading: self.mode.kana(&composing.reading),
                     okuri: composing.okuri.as_ref().map(|okuri| self.mode.kana(&okuri.kana)),
                     pending: self.pending.clone(),
+                    cursor: self.mode.kana(&composing.reading[..composing.cursor]).len(),
                 },
                 None,
             ),
@@ -450,10 +484,11 @@ impl Engine {
     }
 
     fn dispatch(&self, key: &KeyEvent) -> Dispatch {
-        let function = self.config.keymap.function(key);
+        let functions = self.config.keymap.functions(key);
         let text = key.text();
         if matches!(self.mode, InputMode::Direct | InputMode::FullwidthAscii) {
             let registering = !self.registrations.is_empty();
+            let function = functions.iter().copied().find(|function| function.applies_while_idle());
             return match (function, text) {
                 (Some(function @ (Function::Commit | Function::HiraganaMode)), _) => {
                     Dispatch::Run(Command::Function(function))
@@ -489,9 +524,8 @@ impl Engine {
                 _ => Dispatch::Ignore,
             };
         }
-        if let Some(function) = function
-            && completes(function)
-            && self.completion.is_some()
+        if self.completion.is_some()
+            && let Some(function) = functions.iter().copied().find(|&function| completes(function))
         {
             return Dispatch::Run(Command::Function(function));
         }
@@ -514,9 +548,7 @@ impl Engine {
         {
             return Dispatch::Run(Command::Input { ch, point });
         }
-        if let Some(function) = function
-            && self.applies(function)
-        {
+        if let Some(function) = functions.iter().copied().find(|&function| self.applies(function)) {
             return Dispatch::Run(Command::Function(function));
         }
         match (input, text) {
@@ -546,7 +578,11 @@ impl Engine {
                 matches!(self.state, State::Selecting(_))
             }
             Function::Abbrev => !matches!(self.state, State::Composing(_)),
-            Function::Complete => matches!(&self.state, State::Composing(composing) if composing.okuri.is_none()),
+            Function::Complete
+            | Function::CursorBackward
+            | Function::CursorForward
+            | Function::CursorStart
+            | Function::CursorEnd => matches!(&self.state, State::Composing(composing) if composing.okuri.is_none()),
             Function::NextCompletion | Function::PreviousCompletion => self.completion.is_some(),
         }
     }
@@ -627,13 +663,12 @@ impl Engine {
             Function::Paste => {}
             Function::Complete | Function::NextCompletion => self.complete(true, result),
             Function::PreviousCompletion => self.complete(false, result),
+            Function::CursorBackward | Function::CursorForward | Function::CursorStart | Function::CursorEnd => {
+                self.move_cursor(function);
+            }
             Function::Abbrev => {
                 self.commit(self.mode, result);
-                self.state = State::Composing(Composing {
-                    reading: String::new(),
-                    okuri: None,
-                    abbrev: true,
-                });
+                self.state = State::Composing(Composing::new(String::new(), true));
             }
         }
     }
@@ -681,17 +716,13 @@ impl Engine {
                 } else {
                     result.committed.push_str(&self.mode.kana(&kana));
                 }
-                self.state = State::Composing(Composing {
-                    reading,
-                    okuri: None,
-                    abbrev: false,
-                });
+                self.state = State::Composing(Composing::new(reading, false));
                 false
             }
             State::Composing(composing) => {
                 match &mut composing.okuri {
                     Some(okuri) => okuri.kana.push_str(&kana),
-                    None if point && !composing.reading.is_empty() => {
+                    None if point && !composing.reading.is_empty() && composing.cursor == composing.reading.len() => {
                         let mut okuri = OkuriInput {
                             point: ch,
                             kana: String::new(),
@@ -699,11 +730,11 @@ impl Engine {
                         if complete {
                             okuri.kana = kana;
                         } else {
-                            composing.reading.push_str(&kana);
+                            composing.insert(&kana);
                         }
                         composing.okuri = Some(okuri);
                     }
-                    None => composing.reading.push_str(&kana),
+                    None => composing.insert(&kana),
                 }
                 complete && !composing.okuri_kana().is_empty()
             }
@@ -719,7 +750,7 @@ impl Engine {
         match mem::replace(&mut self.state, State::Normal) {
             State::Normal => result.committed.push_str(&kana.kana(&flushed)),
             State::Composing(mut composing) => {
-                composing.push(&flushed);
+                composing.insert(&flushed);
                 result.committed.push_str(&kana.kana(&composing.unmarked().reading));
             }
             State::Selecting(selecting) | State::Purging(selecting) => {
@@ -761,8 +792,11 @@ impl Engine {
                     if okuri.kana.is_empty() {
                         composing.okuri = None;
                     }
-                } else if composing.reading.pop().is_none() {
+                } else if composing.reading.is_empty() {
                     return;
+                } else if let Some(ch) = composing.reading[..composing.cursor].chars().next_back() {
+                    composing.cursor -= ch.len_utf8();
+                    composing.reading.remove(composing.cursor);
                 }
                 self.state = State::Composing(composing);
             }
@@ -782,7 +816,7 @@ impl Engine {
     fn next_candidate(&mut self, result: &mut ProcessResult) {
         if let State::Composing(composing) = &mut self.state {
             if composing.okuri.is_none() {
-                composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
+                composing.insert(&self.config.romaji.flush(&mut self.pending));
                 if !composing.reading.is_empty() {
                     self.convert(result);
                 }
@@ -806,7 +840,7 @@ impl Engine {
         let mut completion = match self.completion.take() {
             Some(completion) => completion,
             None => {
-                composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
+                composing.insert(&self.config.romaji.flush(&mut self.pending));
                 if composing.reading.is_empty() {
                     return;
                 }
@@ -832,8 +866,25 @@ impl Engine {
         } else {
             (completion.index + count - 1) % count
         };
-        composing.reading.clone_from(&completion.readings[completion.index]);
+        composing.replace(completion.readings[completion.index].clone());
         self.completion = Some(completion);
+    }
+
+    fn move_cursor(&mut self, function: Function) {
+        let State::Composing(composing) = &mut self.state else {
+            return;
+        };
+        composing.insert(&self.config.romaji.flush(&mut self.pending));
+        let (before, after) = composing.reading.split_at(composing.cursor);
+        composing.cursor = match function {
+            Function::CursorBackward => before.chars().next_back().map_or(0, |ch| before.len() - ch.len_utf8()),
+            Function::CursorForward => after
+                .chars()
+                .next()
+                .map_or(before.len(), |ch| before.len() + ch.len_utf8()),
+            Function::CursorStart => 0,
+            _ => composing.reading.len(),
+        };
     }
 
     fn register(&mut self, origin: Origin) {

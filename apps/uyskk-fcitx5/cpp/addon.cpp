@@ -191,7 +191,7 @@ void Session::draw() {
     const auto page = uyskk_session_page(session);
     if (auto text = uyskk_session_preedit(session).string(); !text.empty()) {
         // The panel is placed at the cursor, and the list belongs below the start of the preedit.
-        const auto cursor = page.count > 0 ? 0 : text.size();
+        const auto cursor = page.count > 0 ? 0 : uyskk_session_cursor(session);
         fcitx::Text preedit(std::move(text), fcitx::TextFormatFlag::Underline);
         preedit.setCursor(static_cast<int>(cursor));
         if (context_->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {

@@ -119,7 +119,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
-- A frontend older than the server may not know a function or a key that the server accepted. It logs that and keeps the configuration it has, the candidate list included.
+- A frontend older than the server may not know a function or a key that the server accepted, or may refuse a key that two functions share. It logs that and keeps the configuration it has, the candidate list included.
 - A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server a reading of its files and gives the client nothing.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
@@ -192,7 +192,7 @@ The DLL registers a category only once the service supports it, so the registrat
 
 A text service runs on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. When the service is activated, the engine takes its input mode from the compartments, which is direct mode on a thread that has not used an IME yet.
 
-- `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text and the new preedit.
+- `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text, the new preedit, and the caret in it. The session selects the caret position inside the composition.
 - For a key that the engine says pastes, `OnKeyDown` reads the Unicode text of the clipboard and gives it to `paste` instead. The clipboard is read at no other time. A clipboard without text, or one that another program holds open, pastes nothing.
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
 - The preedit is the text the engine renders, including `▽` and `▼`. It carries a display attribute that asks the application for a dotted underline in its own colors.
@@ -311,7 +311,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - Keys are read as they come from the keyboard layout, before Fcitx normalizes them. A key with Super, Hyper, or Meta is never consumed.
 - The preedit is drawn by the application if it can, and by the input panel of Fcitx otherwise. It is discarded when the application resets the context or the focus leaves.
 - The candidate list is that of Fcitx, so its theme and font apply. The addon gives it one page at a time as the engine divides it, with the labels, the annotations, and the position of the selected candidate among all candidates above the rows. It asks for a vertical list whatever the setting of Fcitx, since annotations make rows long.
-- While the list is shown the cursor is at the start of the preedit, because Fcitx places the list at the cursor.
+- The cursor of the preedit is the caret of the engine. While the list is shown it is at the start of the preedit instead, because Fcitx places the list at the cursor.
 - Clicking a row commits its candidate. The page buttons of the list and the wheel turn the page as choices of the engine, like the keys.
 - The input mode is given to Fcitx as the label of the input method, with the glyphs of the mode chip.
   - On every change of the mode Fcitx shows the label beside the caret for a second or until the next key, unless its setting for showing the input method on a switch is off. Showing it on focus is a setting of Fcitx too, so `mode_chip.on_focus` has no effect.
@@ -381,7 +381,7 @@ purge_candidate = []
 ```
 
 - A function that is named gets exactly the keys listed, in place of its default keys, and none if the list is empty. A function that is not named keeps its defaults.
-- A key listed for a function is taken from the function that has it by default. Listing one key for two functions is an error.
+- A key listed for a function is taken from the functions that have it by default and apply in a conversion state that it does too. Listing one key for two functions is an error unless they apply in different states, as [core.md](core.md) describes.
 - `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
 - A conversion point is added to the defaults. The key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take a default one away, and a key that is also bound to a function runs the function where it applies.
 

@@ -53,6 +53,7 @@ pub struct Session {
     engine: Engine,
     committed: String,
     preedit: String,
+    cursor: usize,
     page: Option<Page>,
     notice: String,
 }
@@ -68,6 +69,7 @@ impl Session {
             engine,
             committed: String::new(),
             preedit: String::new(),
+            cursor: 0,
             page: None,
             notice: String::new(),
         }
@@ -115,6 +117,7 @@ impl Session {
         // What a lookup led to is where the user pauses. Typing would dismiss the notice at once.
         let looked_up = snapshot.candidates.is_some() || !snapshot.preedit.registrations.is_empty();
         self.preedit = snapshot.preedit.to_string();
+        self.cursor = snapshot.preedit.cursor();
         self.page = snapshot
             .candidates
             .and_then(|candidates| Page::new(&candidates, &self.config));
@@ -160,6 +163,7 @@ impl Session {
     fn clear(&mut self) {
         self.committed.clear();
         self.preedit.clear();
+        self.cursor = 0;
         self.page = None;
         self.notice.clear();
     }
@@ -170,6 +174,11 @@ impl Session {
 
     pub fn preedit(&self) -> &str {
         &self.preedit
+    }
+
+    /// The UTF-8 byte offset of the caret in the preedit.
+    pub fn cursor(&self) -> usize {
+        self.cursor
     }
 
     pub fn notice(&self) -> &str {

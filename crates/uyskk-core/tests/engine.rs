@@ -502,6 +502,7 @@ fn exposes_structured_preedit_and_candidates() {
             reading: "つか".to_owned(),
             okuri: Some("っ".to_owned()),
             pending: "t".to_owned(),
+            cursor: "つか".len(),
         }
     );
     assert_eq!(snapshot.candidates, None);
@@ -1074,7 +1075,7 @@ fn commits_even_when_learning_fails() {
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(
         "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
-         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB S-TAB Left Delete Y Henkan Muhenkan",
+         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB S-TAB Left Right Home End C-a C-e Delete Y Henkan Muhenkan",
     )
     .unwrap();
     let mut engine = engine_with_mode_keys();
@@ -1348,6 +1349,8 @@ fn ends_a_completion_at_any_other_key() {
         (H, "M a .", "▽ま。", ""),
         (H, "M a ,", "▽ま、", ""),
         (H, "K a n J TAB", "▽かん*j", ""),
+        (H, "K a n Left TAB", "▽かんじ", ""),
+        (H, "K a n TAB Left .", "▽かん。じ", ""),
         (H, "K a n j i SPC TAB", "▼漢字", ""),
         (H, "TAB .", "", "。"),
         (H, "H o g e SPC K a n TAB RET", "[登録:ほげ]かんじ", ""),
@@ -1382,4 +1385,62 @@ fn reports_completion_errors() {
     assert_eq!(result.error, Some(DictionaryError::new("unavailable")));
     assert_eq!(preedit(&engine), "▽かん");
     assert_eq!(feed(&mut engine, ". RET"), "かん。");
+}
+
+fn with_caret(engine: &Engine) -> String {
+    let preedit = engine.snapshot().preedit;
+    let mut text = preedit.to_string();
+    text.insert(preedit.cursor(), '|');
+    text
+}
+
+#[test]
+fn moves_the_cursor_in_a_reading() {
+    let rows: &[(InputMode, &str, &str, &str)] = &[
+        (H, "K a n j i", "▽かんじ|", ""),
+        (H, "K a n j i Left", "▽かん|じ", ""),
+        (H, "K a n j i C-b C-b a", "▽かあ|んじ", ""),
+        (H, "K a n j i C-a", "▽|かんじ", ""),
+        (H, "K a n j i Home Right", "▽か|んじ", ""),
+        (H, "K a n j i Home Left", "▽|かんじ", ""),
+        (H, "K a n j i Home C-e", "▽かんじ|", ""),
+        (H, "K a n j i Home End", "▽かんじ|", ""),
+        (H, "K a n j i Left C-f Right", "▽かんじ|", ""),
+        (H, "K a n j i Left k", "▽かんk|じ", ""),
+        (H, "K a n j i Left k a", "▽かんか|じ", ""),
+        (H, "K a n j i Left K a", "▽かんか|じ", ""),
+        (H, "K a n j i Left DEL", "▽か|じ", ""),
+        (H, "K a n j i Home DEL", "▽|かんじ", ""),
+        (H, "K a n j i Left SPC", "▼漢字|", ""),
+        (H, "K a n j i Left RET", "|", "かんじ"),
+        (H, "K a n j i Left q", "|", "カンジ"),
+        (H, "K a n j i Left C-g", "|", ""),
+        (H, "K a n Left", "▽か|ん", ""),
+        (H, "K a k Left", "▽|か", ""),
+        (H, "K a n J Left", "▽かん*j|", ""),
+        (H, "K a n j i SPC x Left", "▽かん|じ", ""),
+        (H, "K a n j i Left SPC C-g", "▽かんじ|", ""),
+        (K, "K a n j i Left", "▽カン|ジ", ""),
+        (HK, "G a k k o u Left", "▽ｶﾞｯｺ|ｳ", ""),
+        (H, "/ s k k Left x", "▽skx|k", ""),
+        (H, "H o g e SPC K a n j i Left", "[登録:ほげ]▽かん|じ", ""),
+        (H, "H o g e SPC k", "[登録:ほげ]k|", ""),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = engine();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (with_caret(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[test]
+fn leaves_the_cursor_keys_to_the_application_while_idle() {
+    let engine = engine();
+    assert_eq!(consumes(&engine, "Left Right Home End"), [false; 4]);
+    assert_eq!(consumes(&engine, "C-b C-f C-a C-e"), [false; 4]);
 }

@@ -237,6 +237,14 @@ pub unsafe extern "C" fn uyskk_session_preedit(session: *const Session) -> Text 
 ///
 /// `session` comes from `uyskk_session_new` and has not been freed.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_cursor(session: *const Session) -> usize {
+    unsafe { &*session }.cursor()
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_page(session: *const Session) -> PageView {
     match unsafe { &*session }.page() {
         Some(page) => PageView {

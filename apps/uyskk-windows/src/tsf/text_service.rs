@@ -29,8 +29,8 @@ use windows::{
                 ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink,
                 ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
                 ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TF_AE_NONE, TF_ANCHOR_END,
-                TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
-                TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
+                TF_ANCHOR_START, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ,
+                TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
             },
         },
     },
@@ -257,9 +257,11 @@ impl TextService_Impl {
         self.adopt_settings(&mut engine);
         let snapshot = engine.snapshot();
         let mode = snapshot.mode;
+        let preedit = snapshot.preedit.to_string();
         let edit = Edit::Update {
             committed: result.committed.encode_utf16().collect(),
-            preedit: snapshot.preedit.to_string().encode_utf16().collect(),
+            caret: preedit[..snapshot.preedit.cursor()].encode_utf16().count(),
+            preedit: preedit.encode_utf16().collect(),
             page: snapshot.candidates.as_ref().and_then(Page::new),
             notice: result.error.as_ref().map(|error| notice::text(&error.to_string())),
         };

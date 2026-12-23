@@ -88,11 +88,18 @@ impl FrontendSettings {
                 bindings.push((token, token.parse::<KeyEvent>().map_err(invalid)?, function));
             }
         }
-        let mut bound = HashMap::new();
+        let mut bound: HashMap<KeyEvent, Vec<Function>> = HashMap::new();
         for (token, key, function) in bindings {
-            if bound.insert(key, function).is_some_and(|other| other != function) {
-                return Err(invalid(format!("{token} is bound to more than one function")));
+            let functions = bound.entry(key).or_default();
+            if functions
+                .iter()
+                .any(|&other| other != function && other.overlaps(function))
+            {
+                return Err(invalid(format!(
+                    "{token} is bound to more than one function in the same state"
+                )));
             }
+            functions.push(function);
             keymap.bind(key, function);
         }
         for (key, romaji) in &self.conversion_points {
@@ -553,7 +560,7 @@ mod tests {
             ..CandidateList::default()
         };
         assert_eq!(config.candidate_list, list);
-        assert_eq!(config.keymap.function(&key("x")), Some(Function::PreviousCandidate));
+        assert_eq!(config.keymap.functions(&key("x")), [Function::PreviousCandidate]);
         assert_eq!(config.keymap.conversion_point('+'), None);
         assert!(config.romaji.continues("z", 'l'));
 
@@ -573,7 +580,11 @@ mod tests {
             ("q", Some(Function::ToggleKana)),
         ];
         for (token, function) in bound {
-            assert_eq!(config.keymap.function(&key(token)), function, "{token}");
+            assert_eq!(
+                config.keymap.functions(&key(token)).first().copied(),
+                function,
+                "{token}"
+            );
         }
         assert_eq!(config.keymap.conversion_point('+'), Some(';'));
         assert_eq!(config.keymap.conversion_point('K'), Some('k'));
@@ -616,6 +627,28 @@ mod tests {
     }
 
     #[test]
+    fn functions_of_different_states_share_a_key() {
+        let settings = FrontendSettings {
+            functions: vec![
+                ("complete".to_owned(), vec!["TAB".to_owned()]),
+                ("cursor_forward".to_owned(), vec!["TAB".to_owned()]),
+            ],
+            ..plain()
+        };
+        assert!(settings.config().is_err());
+        let settings = FrontendSettings {
+            functions: vec![
+                ("next_page".to_owned(), vec!["TAB".to_owned()]),
+                ("complete".to_owned(), vec!["TAB".to_owned()]),
+            ],
+            ..plain()
+        };
+        let config = settings.config().unwrap();
+        let tab = "TAB".parse::<KeyEvent>().unwrap();
+        assert_eq!(config.keymap.functions(&tab), [Function::NextPage, Function::Complete]);
+    }
+
+    #[test]
     fn settings_that_an_engine_cannot_follow_are_rejected() {
         let functions = |functions: &[(&str, &[&str])]| FrontendSettings {
             functions: functions
@@ -629,7 +662,11 @@ mod tests {
             (functions(&[("commit", &["C-j", "Ctrl-k"])]), "invalid key: Ctrl-k"),
             (
                 functions(&[("commit", &["C-j"]), ("enter", &["RET", "C-j"])]),
-                "C-j is bound to more than one function",
+                "C-j is bound to more than one function in the same state",
+            ),
+            (
+                functions(&[("complete", &["Left"]), ("cursor_backward", &["Left"])]),
+                "Left is bound to more than one function in the same state",
             ),
             (
                 FrontendSettings {

@@ -24,7 +24,7 @@ impl Engine {
 Results of one operation and the current state are separate.
 
 - `ProcessResult` is what one key press caused: whether the key was consumed, the committed text, and a dictionary error if a lookup failed. A frontend inserts the committed text exactly once.
-- `Snapshot` is the current state: the input mode, the preedit, and the candidates while one is being selected, with the page that a candidate list shows and the labels of its rows. A frontend may take a snapshot at any time to redraw.
+- `Snapshot` is the current state: the input mode, the preedit with the position of the caret in it, and the candidates while one is being selected, with the page that a candidate list shows and the labels of its rows. A frontend may take a snapshot at any time to redraw.
 
 Committed text and a non-empty preedit can appear after the same key. Typing the next word while a candidate is selected commits the candidate and starts new input.
 
@@ -93,7 +93,7 @@ Direct mode leaves everything else to the application, including shortcuts, so t
 2. If a reading is being completed and the key is bound to `Complete`, `NextCompletion`, or `PreviousCompletion`, it is that function. `.` and `,` move through the completions of an abbrev reading too.
 3. If an abbrev reading is being composed and the key is a character, it is text input. `q`, `l`, and uppercase letters are literal characters there.
 4. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
-5. If the key is bound to a function that applies in the current state, it is that function.
+5. If the key is bound to a function that applies in the current state, it is that function. A key bound to several functions is the one of them that applies.
 6. If the key is a character, it is text input.
 7. Space is text input while composing.
 8. Otherwise the key is ignored while composing and passed through if not.
@@ -123,10 +123,16 @@ Functions apply as follows.
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
 | `PreviousPage` | `PageUp`, `Left` | In ▼ |
+| `CursorBackward` | `Left`, `C-b` | In ▽ without okurigana |
+| `CursorForward` | `Right`, `C-f` | In ▽ without okurigana |
+| `CursorStart` | `Home`, `C-a` | In ▽ without okurigana |
+| `CursorEnd` | `End`, `C-e` | In ▽ without okurigana |
 
 `HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
 
 Written as text, a function has its name in snake case, such as `toggle_kana`. A keymap can take every key away from a function at once, which is how a configuration replaces the default keys.
+
+A key can be bound to several functions when no two of them apply in the same conversion state: normal, ▽, or ▼. Functions that apply always or while composing apply in all three, and those that apply in ▽ or while completing apply in ▽ only. `Left` is `PreviousPage` in ▼ and `CursorBackward` in ▽. Binding a key to a function takes it from the functions that share a state with it and leaves it to the others.
 
 ### Conversion points
 
@@ -155,8 +161,19 @@ Text input goes through the romaji converter and the result is committed. A conv
 - `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch. So does `HiraganaMode` from another kana mode.
 - `Cancel` discards the reading.
-- `Backspace` removes the last romaji character, then the last okurigana character, then the last reading character. With nothing left it returns to normal.
+- `Backspace` removes the last romaji character, then the last okurigana character, then the reading character before the cursor. With nothing left it returns to normal.
+- The cursor functions move the cursor in the reading, as described below.
 - `Complete` starts a completion of the reading.
+
+### Cursor
+
+The reading has a cursor, at its end unless a cursor function moves it. It stays at the end once the okurigana has started, so the cursor functions do not apply then.
+
+- Text input and pasted text go in at the cursor, and pending romaji is shown there.
+- A conversion point with the cursor before the end of the reading is ordinary text input, and starts no okurigana.
+- `Backspace` removes the character before the cursor, and does nothing at the start of a reading that is not empty.
+- A cursor function flushes the pending romaji before it moves. `CursorBackward` and `CursorForward` move by one character and stop at either end.
+- Everything else acts on the whole reading wherever the cursor is: conversion, commit, and completion. The cursor is at the end again whenever the reading is set anew, after a completion, a return from ▼, or the end of a registration.
 
 ### Completion
 
@@ -304,7 +321,9 @@ Behavior switches will be fields of `Config` read at the transition they affect.
 
 ## Text positions
 
-Positions inside text, once the engine exposes any, are UTF-8 byte offsets on character boundaries. Frontends convert them to UTF-16.
+Positions inside text are UTF-8 byte offsets on character boundaries. Frontends convert them to UTF-16.
+
+`Preedit::cursor` is the position of the caret in the text that the preedit displays. It is the cursor of the reading in ▽ and the end of the text otherwise.
 
 ## Behavior baseline
 
@@ -318,7 +337,7 @@ Default behavior follows DDSKK's defaults, with these exceptions.
 Tests feed key sequences to the engine without a frontend.
 
 - Table rows give the starting input mode, the key sequence, the expected preedit, the expected committed text, and the final input mode.
-- The preedit is rendered as one string: `▽` and `▼` mark the state, `*` marks the start of okurigana in ▽, and pending romaji follows. Registrations come first, as `[登録:reading]` and the word.
+- The preedit is rendered as one string: `▽` and `▼` mark the state, `*` marks the start of okurigana in ▽, and pending romaji follows at the cursor. Registrations come first, as `[登録:reading]` and the word.
 - Step tables check the preedit and the committed text after every key.
 - A pseudo-random key sequence checks that `would_consume` agrees with `process_key`, that unconsumed keys change nothing, and that nothing panics.
 
@@ -334,12 +353,11 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, cursor movement in ▽, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |
 | Narrowing and a completion list | Sub-states of ▽, with a completion list in the snapshot |
-| Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
 | Reconversion | A command that carries text, as pasting does |
 | Prefixes and suffixes, numeric conversion | New functions and lookup key forms |
 | Sticky conversion point | An entry in the conversion point table |

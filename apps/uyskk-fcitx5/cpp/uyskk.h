@@ -54,6 +54,7 @@ void uyskk_session_reset(UyskkSession *session);
 // The text that the last key or selection committed.
 UyskkText uyskk_session_committed(const UyskkSession *session);
 UyskkText uyskk_session_preedit(const UyskkSession *session);
+size_t uyskk_session_cursor(const UyskkSession *session);
 // Reads the configuration again for all sessions. The outcome is the notice of this one.
 void uyskk_session_reload(UyskkSession *session);
 // An error or an outcome to show for a while. The next key that the engine knows dismisses it.

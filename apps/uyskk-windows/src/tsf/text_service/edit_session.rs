@@ -4,6 +4,7 @@ pub(super) enum Edit {
     Update {
         committed: Vec<u16>,
         preedit: Vec<u16>,
+        caret: usize,
         page: Option<Page>,
         notice: Option<String>,
     },
@@ -74,12 +75,13 @@ impl ITfEditSession_Impl for Session_Impl {
                 Edit::Update {
                     committed,
                     preedit,
+                    caret,
                     page,
                     notice,
                 } => {
-                    let updated = self
-                        .service
-                        .update(cookie, context, input, committed, preedit, page.as_ref());
+                    let updated =
+                        self.service
+                            .update(cookie, context, input, committed, (preedit, *caret), page.as_ref());
                     if current
                         && let Some(notice) = notice
                         && let Err(error) = self.service.show_notice(cookie, context, notice)
@@ -88,7 +90,7 @@ impl ITfEditSession_Impl for Session_Impl {
                     }
                     updated
                 }
-                Edit::Clear => self.service.update(cookie, context, input, &[], &[], None),
+                Edit::Clear => self.service.update(cookie, context, input, &[], (&[], 0), None),
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
                 Edit::Present => self.service.present_candidates(cookie, context),
                 Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),

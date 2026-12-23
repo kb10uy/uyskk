@@ -25,6 +25,55 @@ pub enum Function {
     Complete,
     NextCompletion,
     PreviousCompletion,
+    CursorBackward,
+    CursorForward,
+    CursorStart,
+    CursorEnd,
+}
+
+const NORMAL: u8 = 1;
+const COMPOSING: u8 = 2;
+const SELECTING: u8 = 4;
+
+impl Function {
+    fn states(self) -> u8 {
+        match self {
+            Self::ToggleKana
+            | Self::ToggleHalfwidthKatakana
+            | Self::HiraganaMode
+            | Self::DirectMode
+            | Self::FullwidthAsciiMode
+            | Self::Commit
+            | Self::Enter
+            | Self::Cancel
+            | Self::Backspace
+            | Self::Paste => NORMAL | COMPOSING | SELECTING,
+            Self::NextCandidate => COMPOSING | SELECTING,
+            Self::PreviousCandidate
+            | Self::NextRow
+            | Self::PreviousRow
+            | Self::NextPage
+            | Self::PreviousPage
+            | Self::PurgeCandidate => SELECTING,
+            Self::Abbrev => NORMAL | SELECTING,
+            Self::Complete
+            | Self::NextCompletion
+            | Self::PreviousCompletion
+            | Self::CursorBackward
+            | Self::CursorForward
+            | Self::CursorStart
+            | Self::CursorEnd => COMPOSING,
+        }
+    }
+
+    /// Whether both functions can apply in one conversion state, so that they cannot share a key.
+    pub fn overlaps(self, other: Self) -> bool {
+        self.states() & other.states() != 0
+    }
+
+    pub(crate) fn applies_while_idle(self) -> bool {
+        self.states() & NORMAL != 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +113,10 @@ impl FromStr for Function {
             "complete" => Self::Complete,
             "next_completion" => Self::NextCompletion,
             "previous_completion" => Self::PreviousCompletion,
+            "cursor_backward" => Self::CursorBackward,
+            "cursor_forward" => Self::CursorForward,
+            "cursor_start" => Self::CursorStart,
+            "cursor_end" => Self::CursorEnd,
             _ => return Err(ParseFunctionError(name.to_owned())),
         })
     }
@@ -71,21 +124,27 @@ impl FromStr for Function {
 
 #[derive(Debug, Clone)]
 pub struct Keymap {
-    functions: HashMap<KeyEvent, Function>,
+    functions: HashMap<KeyEvent, Vec<Function>>,
     conversion_points: HashMap<char, char>,
 }
 
 impl Keymap {
+    /// Bind a key to a function, taking it from the functions that overlap with it.
     pub fn bind(&mut self, key: KeyEvent, function: Function) {
-        self.functions.insert(key, function);
+        let functions = self.functions.entry(key).or_default();
+        functions.retain(|bound| !bound.overlaps(function));
+        functions.push(function);
     }
 
     pub fn unbind(&mut self, function: Function) {
-        self.functions.retain(|_, bound| *bound != function);
+        self.functions.retain(|_, functions| {
+            functions.retain(|bound| *bound != function);
+            !functions.is_empty()
+        });
     }
 
-    pub fn function(&self, key: &KeyEvent) -> Option<Function> {
-        self.functions.get(key).copied()
+    pub fn functions(&self, key: &KeyEvent) -> &[Function] {
+        self.functions.get(key).map_or(&[], Vec::as_slice)
     }
 
     pub fn set_conversion_point(&mut self, key: char, romaji: char) {
@@ -126,14 +185,26 @@ impl Default for Keymap {
             (KeyEvent::new(Key::Char('.')), Function::NextCompletion),
             (KeyEvent::new(Key::Char(',')), Function::PreviousCompletion),
             (KeyEvent::shift(Key::Tab), Function::PreviousCompletion),
+            (KeyEvent::new(Key::Left), Function::CursorBackward),
+            (KeyEvent::ctrl(Key::Char('b')), Function::CursorBackward),
+            (KeyEvent::new(Key::Right), Function::CursorForward),
+            (KeyEvent::ctrl(Key::Char('f')), Function::CursorForward),
+            (KeyEvent::new(Key::Home), Function::CursorStart),
+            (KeyEvent::ctrl(Key::Char('a')), Function::CursorStart),
+            (KeyEvent::new(Key::End), Function::CursorEnd),
+            (KeyEvent::ctrl(Key::Char('e')), Function::CursorEnd),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
             .map(|ch| (ch, ch.to_ascii_lowercase()));
-        Self {
-            functions: functions.into_iter().collect(),
+        let mut keymap = Self {
+            functions: HashMap::new(),
             conversion_points: conversion_points.collect(),
+        };
+        for (key, function) in functions {
+            keymap.bind(key, function);
         }
+        keymap
     }
 }
 
@@ -144,24 +215,24 @@ mod tests {
     #[test]
     fn default_keymap_binds_functions() {
         let keymap = Keymap::default();
-        assert_eq!(
-            keymap.function(&KeyEvent::new(Key::Char('q'))),
-            Some(Function::ToggleKana)
-        );
-        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
-        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('v'))), Some(Function::Paste));
-        assert_eq!(keymap.function(&KeyEvent::new(Key::Char('/'))), Some(Function::Abbrev));
-        assert_eq!(keymap.function(&KeyEvent::new(Key::Tab)), Some(Function::Complete));
-        assert_eq!(
-            keymap.function(&KeyEvent::shift(Key::Tab)),
-            Some(Function::PreviousCompletion)
-        );
-        assert_eq!(
-            keymap.function(&KeyEvent::new(Key::Space)),
-            Some(Function::NextCandidate)
-        );
-        assert_eq!(keymap.function(&KeyEvent::new(Key::Char('a'))), None);
-        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Space)), None);
+        let rows = [
+            (KeyEvent::new(Key::Char('q')), &[Function::ToggleKana][..]),
+            (KeyEvent::ctrl(Key::Char('j')), &[Function::Commit]),
+            (KeyEvent::ctrl(Key::Char('v')), &[Function::Paste]),
+            (KeyEvent::new(Key::Char('/')), &[Function::Abbrev]),
+            (KeyEvent::new(Key::Tab), &[Function::Complete]),
+            (KeyEvent::shift(Key::Tab), &[Function::PreviousCompletion]),
+            (KeyEvent::new(Key::Space), &[Function::NextCandidate]),
+            (
+                KeyEvent::new(Key::Left),
+                &[Function::PreviousPage, Function::CursorBackward],
+            ),
+            (KeyEvent::new(Key::Char('a')), &[]),
+            (KeyEvent::ctrl(Key::Space), &[]),
+        ];
+        for (key, functions) in rows {
+            assert_eq!(keymap.functions(&key), functions, "{key:?}");
+        }
     }
 
     #[test]
@@ -179,17 +250,31 @@ mod tests {
         let mut keymap = Keymap::default();
         keymap.bind(KeyEvent::new(Key::Tab), Function::NextCandidate);
         keymap.set_conversion_point(';', 'n');
-        assert_eq!(keymap.function(&KeyEvent::new(Key::Tab)), Some(Function::NextCandidate));
+        assert_eq!(keymap.functions(&KeyEvent::new(Key::Tab)), [Function::NextCandidate]);
         assert_eq!(keymap.conversion_point(';'), Some('n'));
+    }
+
+    #[test]
+    fn a_key_is_taken_only_from_the_functions_that_overlap() {
+        let mut keymap = Keymap::default();
+        let left = KeyEvent::new(Key::Left);
+        keymap.bind(left, Function::Complete);
+        assert_eq!(keymap.functions(&left), [Function::PreviousPage, Function::Complete]);
+        keymap.bind(left, Function::NextCandidate);
+        assert_eq!(keymap.functions(&left), [Function::NextCandidate]);
+        assert!(Function::Abbrev.overlaps(Function::Commit));
+        assert!(!Function::Abbrev.overlaps(Function::CursorEnd));
     }
 
     #[test]
     fn a_function_loses_all_its_keys_at_once() {
         let mut keymap = Keymap::default();
         keymap.unbind(Function::Cancel);
-        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('g'))), None);
-        assert_eq!(keymap.function(&KeyEvent::new(Key::Escape)), None);
-        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
+        keymap.unbind(Function::PreviousPage);
+        assert_eq!(keymap.functions(&KeyEvent::ctrl(Key::Char('g'))), []);
+        assert_eq!(keymap.functions(&KeyEvent::new(Key::Escape)), []);
+        assert_eq!(keymap.functions(&KeyEvent::ctrl(Key::Char('j'))), [Function::Commit]);
+        assert_eq!(keymap.functions(&KeyEvent::new(Key::Left)), [Function::CursorBackward]);
     }
 
     #[test]
@@ -200,6 +285,7 @@ mod tests {
         assert_eq!("paste".parse(), Ok(Function::Paste));
         assert_eq!("abbrev".parse(), Ok(Function::Abbrev));
         assert_eq!("next_completion".parse(), Ok(Function::NextCompletion));
+        assert_eq!("cursor_backward".parse(), Ok(Function::CursorBackward));
         let error = "Commit".parse::<Function>().unwrap_err();
         assert_eq!(error.to_string(), "unknown function: Commit");
     }
