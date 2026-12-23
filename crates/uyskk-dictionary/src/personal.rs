@@ -92,6 +92,17 @@ impl Dictionary for PersonalDictionary {
     }
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        let invalid = |ch: char| matches!(ch, ' ' | '\t' | '\r' | '\n');
+        if key.stem.is_empty()
+            || key.stem.starts_with(";;")
+            || key.stem.contains(invalid)
+            || key.okuri.is_some_and(|okuri| {
+                invalid(okuri.consonant) || okuri.kana.contains(['/', '\r', '\n']) || okuri.kana.ends_with(']')
+            })
+            || candidate.text.is_empty()
+        {
+            return Err(DictionaryError::new("entry cannot be saved in an SKK dictionary"));
+        }
         let mut state = self.state();
         state.dictionary.promote(key, &candidate.text);
         state.changed = true;
@@ -125,6 +136,16 @@ mod tests {
     fn texts(dictionary: &PersonalDictionary, stem: &str) -> Vec<String> {
         let candidates = dictionary.lookup(&key(stem)).unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
+    }
+
+    #[test]
+    fn refuses_unrepresentable_readings_before_learning() {
+        let dictionary = PersonalDictionary::default();
+        for stem in ["a b", "a\tb", "a\nb", ";;comment", ""] {
+            assert!(dictionary.learn(&key(stem), &Candidate::new("AB")).is_err());
+            assert!(texts(&dictionary, stem).is_empty());
+        }
+        assert!(!dictionary.save().unwrap());
     }
 
     #[test]
