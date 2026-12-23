@@ -191,8 +191,6 @@ The service takes no key, the 半角/全角 key included, where the application 
 - The input scope of the context is a password or a PIN. Reading it needs an edit session, so the service reads it when a context or the thread gains focus and when it is activated, and remembers the one context that it found to be so. A scope that changes while the context keeps the focus goes unnoticed, and so does one whose session has not run before the first key.
 - The mode chip does not appear there. The tray indicator keeps showing the input mode, which comes back as it was elsewhere.
 
-Until the resident process exists, the service looks words up in a few built-in entries.
-
 #### Windows drawn by the frontend
 
 The candidate window and the mode chip are popup windows that the DLL creates in the process of the application and draws with Direct2D and DirectWrite.
@@ -204,7 +202,16 @@ The windows never take focus. They are placed from the text extent of the compos
 
 Layout is a pure function from the candidates, their annotations, and the page to a display list, so it is tested without TSF. An example binary opens the windows with fixed data.
 
-Applications that draw candidates themselves will receive them through `ITfCandidateListUIElement`. This is left for later.
+An application that lists candidates itself gets them through `ITfCandidateListUIElement`, and the DLL is registered as `GUID_TFCAT_TIPCAP_UIELEMENTENABLED` so that such an application activates it.
+
+- The service begins a UI element when a page of the candidate list appears, updates it with every change, and ends it when the list goes away or the thread loses the focus. The application answers the beginning by saying whether the service should draw, and the candidate window appears only then. Without a UI element manager the window is drawn as before.
+- The element holds what the window would list: the rows of the current page as one page of candidates, with the selected row. It has no labels, annotations, or count of all candidates, because the interface has no place for them. The application cannot divide the page differently.
+- The updated flags say whether the count, the strings, or the selection changed since the update before.
+- The application can hide and show the window later through the element. Showing needs the place of the preedit, so it happens in an edit session of its own.
+- The element does not take a selection or a commit from the application. `ITfCandidateListUIElementBehavior` is left for later.
+- The mode chip and the notice are not UI elements, so they still appear in such an application.
+
+The element is tested against the thread manager of the system, with a sink that plays the application.
 
 #### Candidate window
 

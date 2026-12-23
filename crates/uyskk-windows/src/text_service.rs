@@ -18,16 +18,17 @@ use windows::{
         UI::TextServices::{
             CLSID_TF_CategoryMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
             GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_PROP_ATTRIBUTE,
-            IEnumTfDisplayAttributeInfo, ITfCategoryMgr, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl,
-            ITfCompartmentMgr, ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
-            ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider,
-            ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfEditSession_Impl,
-            ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItemButton,
-            ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx,
-            ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink,
-            ITfThreadFocusSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_AE_NONE,
-            TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ,
-            TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
+            IEnumTfDisplayAttributeInfo, ITfCandidateListUIElement, ITfCategoryMgr, ITfCompartmentEventSink,
+            ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
+            ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo,
+            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession,
+            ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr,
+            ITfLangBarItemButton, ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl,
+            ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl,
+            ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
+            ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
+            TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION,
+            TF_SELECTIONSTYLE, TfLayoutCode,
         },
     },
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
@@ -48,6 +49,7 @@ use crate::{
     notice::{self, Notice},
     scope, server,
     thread_bound::ThreadBound,
+    ui_element::CandidateListElement,
 };
 
 struct Activation {
@@ -66,6 +68,12 @@ struct LayoutWatch {
     cookie: u32,
 }
 
+struct Listing {
+    element: ComObject<CandidateListElement>,
+    manager: ITfUIElementMgr,
+    id: u32,
+}
+
 struct State {
     activation: RefCell<Option<Activation>>,
     engine: RefCell<Engine>,
@@ -74,6 +82,7 @@ struct State {
     concealed: RefCell<Option<ITfContext>>,
     composition: RefCell<Option<ITfComposition>>,
     candidates: RefCell<Option<CandidateWindow>>,
+    listing: RefCell<Option<Listing>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
     publishing: Cell<bool>,
     factories: OnceCell<Rc<Factories>>,
@@ -89,6 +98,7 @@ enum Edit {
         notice: Option<String>,
     },
     Reposition,
+    Present,
     Inspect {
         chip: bool,
     },
@@ -123,6 +133,7 @@ impl TextService {
                 concealed: RefCell::new(None),
                 composition: RefCell::new(None),
                 candidates: RefCell::new(None),
+                listing: RefCell::new(None),
                 layout_watch: RefCell::new(None),
                 publishing: Cell::new(false),
                 factories: OnceCell::new(),
@@ -399,6 +410,87 @@ impl TextService_Impl {
         composition: &ITfComposition,
         page: &Page,
     ) -> Result<()> {
+        if self.announce(context, page) {
+            self.draw_candidates(cookie, context, composition, page)
+        } else {
+            self.conceal_candidates();
+            Ok(())
+        }
+    }
+
+    fn announce(&self, context: &ITfContext, page: &Page) -> bool {
+        let state = self.state.get();
+        let current = state
+            .listing
+            .borrow()
+            .as_ref()
+            .map(|listing| (listing.element.clone(), listing.manager.clone(), listing.id));
+        if let Some((element, manager, id)) = current {
+            element.replace(page.clone());
+            if let Err(error) = unsafe { manager.UpdateUIElement(id) } {
+                log(&format!("updating the candidate list element failed: {error}"));
+            }
+            return element.is_shown();
+        }
+        match self.begin_listing(context, page) {
+            Ok(listing) => {
+                let shown = listing.element.is_shown();
+                *state.listing.borrow_mut() = Some(listing);
+                shown
+            }
+            Err(error) => {
+                log(&format!("beginning the candidate list element failed: {error}"));
+                true
+            }
+        }
+    }
+
+    fn begin_listing(&self, context: &ITfContext, page: &Page) -> Result<Listing> {
+        let thread_manager = self.activation(|activation| activation.thread_manager.clone())?;
+        let manager: ITfUIElementMgr = thread_manager.cast()?;
+        let document = unsafe { context.GetDocumentMgr() }?;
+        let element = ComObject::new(CandidateListElement::new(self.to_object(), document, page.clone()));
+        let list: ITfCandidateListUIElement = element.to_interface();
+        let mut shown = BOOL::from(true);
+        let mut id = 0;
+        if let Err(error) = unsafe { manager.BeginUIElement(&list, &mut shown, &mut id) } {
+            element.detach();
+            return Err(error);
+        }
+        element.set_shown(shown.as_bool());
+        Ok(Listing { element, manager, id })
+    }
+
+    pub fn candidates_shown(&self, shown: bool) {
+        if !shown {
+            return self.conceal_candidates();
+        }
+        if let Some(context) = self.focused_context()
+            && let Err(error) = self.request(&context, Edit::Present, TF_ES_READ)
+        {
+            log(&format!("showing the candidate list again failed: {error}"));
+        }
+    }
+
+    fn present_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
+        let state = self.state.get();
+        let composition = state.composition.borrow().clone();
+        let element = state.listing.borrow().as_ref().map(|listing| listing.element.clone());
+        match (composition, element) {
+            (Some(composition), Some(element)) if element.is_shown() => {
+                self.draw_candidates(cookie, context, &composition, &element.page())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn draw_candidates(
+        &self,
+        cookie: u32,
+        context: &ITfContext,
+        composition: &ITfComposition,
+        page: &Page,
+    ) -> Result<()> {
         let state = self.state.get();
         let anchor = text_extent(cookie, context, composition).ok();
         self.hide_chip();
@@ -437,11 +529,22 @@ impl TextService_Impl {
         }
     }
 
-    fn hide_candidates(&self) {
+    fn conceal_candidates(&self) {
         if let Some(window) = self.state.get().candidates.borrow().as_ref() {
             window.hide();
         }
         self.unwatch_layout();
+    }
+
+    fn hide_candidates(&self) {
+        self.conceal_candidates();
+        let listing = self.state.get().listing.borrow_mut().take();
+        if let Some(listing) = listing {
+            listing.element.detach();
+            if let Err(error) = unsafe { listing.manager.EndUIElement(listing.id) } {
+                log(&format!("ending the candidate list element failed: {error}"));
+            }
+        }
     }
 
     fn reposition_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
@@ -788,9 +891,127 @@ impl ITfEditSession_Impl for Session_Impl {
                     updated
                 }
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
+                Edit::Present => self.service.present_candidates(cookie, context),
                 Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
             };
             result.inspect_err(|error| log(&format!("edit session failed: {error}")))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::TextServices::{TF_CLUIE_SELECTION, TF_CLUIE_STRING};
+
+    use super::*;
+    use crate::ui_element::testing::{Event, page, seen, thread_manager, watch};
+
+    const EVERYTHING: u32 = 0x3f;
+
+    struct Host {
+        service: ComObject<TextService>,
+        _document: ITfDocumentMgr,
+        context: ITfContext,
+    }
+
+    impl Host {
+        fn new(thread_manager: &ITfThreadMgr, client_id: u32) -> Self {
+            let service = ComObject::new(TextService::new());
+            let sink: IUnknown = service.to_interface();
+            let source: ITfSource = thread_manager.cast().unwrap();
+            let compartments: ITfCompartmentMgr = thread_manager.cast().unwrap();
+            let watch = |id: &GUID| Compartment::watch(&compartments, id, &sink).unwrap();
+            *service.state.get().activation.borrow_mut() = Some(Activation {
+                thread_manager: thread_manager.clone(),
+                client_id,
+                input_attribute: 0,
+                focus_cookie: unsafe { source.AdviseSink(&ITfThreadFocusSink::IID, &sink) }.unwrap(),
+                thread_cookie: unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &sink) }.unwrap(),
+                open: watch(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE),
+                conversion: watch(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION),
+                indicator: None,
+            });
+            let document = unsafe { thread_manager.CreateDocumentMgr() }.unwrap();
+            let mut context = None;
+            let mut cookie = 0;
+            unsafe { document.CreateContext(client_id, 0, None, &mut context, &mut cookie) }.unwrap();
+            Self {
+                service,
+                _document: document,
+                context: context.unwrap(),
+            }
+        }
+
+        fn announce(&self, texts: &[&str], selected: usize) -> bool {
+            self.service.announce(&self.context, &page(texts, selected))
+        }
+    }
+
+    impl Drop for Host {
+        fn drop(&mut self) {
+            let _ = ITfTextInputProcessor_Impl::Deactivate(&*self.service);
+        }
+    }
+
+    #[test]
+    fn an_application_that_lists_candidates_itself_is_told_about_every_page() {
+        let (thread_manager, client_id) = thread_manager();
+        let sink = watch(&thread_manager, false);
+        let host = Host::new(&thread_manager, client_id);
+        assert!(!host.announce(&["漢字", "感じ"], 0));
+        assert!(!host.announce(&["漢字", "感じ"], 1));
+        assert!(!host.announce(&["幹事"], 0));
+        host.service.hide_candidates();
+        host.service.hide_candidates();
+        assert!(!host.announce(&["漢字", "感じ"], 0));
+        drop(host);
+
+        let expected: [Event; 6] = [
+            ("begin", seen(EVERYTHING, &["漢字", "感じ"], 0)),
+            ("update", seen(TF_CLUIE_SELECTION, &["漢字", "感じ"], 1)),
+            ("update", seen(0x2 | TF_CLUIE_STRING | TF_CLUIE_SELECTION, &["幹事"], 0)),
+            ("end", None),
+            ("begin", seen(EVERYTHING, &["漢字", "感じ"], 0)),
+            ("end", None),
+        ];
+        assert_eq!(*sink.0.get().events.borrow(), expected);
+    }
+
+    #[test]
+    fn the_window_is_drawn_where_the_application_leaves_it_to_the_service() {
+        let (thread_manager, client_id) = thread_manager();
+        let host = Host::new(&thread_manager, client_id);
+        assert!(host.announce(&["漢字"], 0));
+        host.service.hide_candidates();
+
+        let sink = watch(&thread_manager, true);
+        assert!(host.announce(&["漢字"], 0));
+        assert!(host.announce(&["感じ"], 0));
+        assert_eq!(sink.0.get().events.borrow().len(), 2);
+    }
+
+    #[test]
+    fn an_application_can_hide_the_list_later_and_the_ended_one_is_cut_off() {
+        let (thread_manager, client_id) = thread_manager();
+        let _sink = watch(&thread_manager, true);
+        let host = Host::new(&thread_manager, client_id);
+        assert!(host.announce(&["漢字"], 0));
+        let mut elements = [None];
+        let mut fetched = 0;
+        unsafe {
+            let manager: ITfUIElementMgr = thread_manager.cast().unwrap();
+            manager
+                .EnumUIElements()
+                .unwrap()
+                .Next(&mut elements, &mut fetched)
+                .unwrap();
+        }
+        let list = elements[0].take().unwrap();
+        unsafe { list.Show(false) }.unwrap();
+        assert!(!host.announce(&["漢字"], 0));
+        host.service.hide_candidates();
+        unsafe { list.Show(true) }.unwrap();
+        assert!(unsafe { list.IsShown() }.unwrap().as_bool());
+        assert!(host.service.state.get().listing.borrow().is_none());
     }
 }

@@ -21,6 +21,7 @@ mod scope;
 mod server;
 mod text_service;
 mod thread_bound;
+mod ui_element;
 
 use std::{
     ffi::c_void,
