@@ -9,7 +9,7 @@ use windows::Win32::{
     },
 };
 
-use crate::mode;
+use super::mode;
 
 const PRESSED: u8 = 0x80;
 const KEEP_KEYBOARD_STATE: u32 = 4;

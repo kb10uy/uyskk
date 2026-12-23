@@ -1,16 +1,15 @@
 #![cfg(windows)]
 
-mod clipboard;
 pub mod dictionary;
 mod identity;
-mod key;
-pub mod mode;
+mod input;
 mod register;
 mod server;
 mod thread_bound;
 mod tsf;
 pub mod ui;
 
+pub use input::mode;
 pub use ui::{candidate_window, candidates, chip, drawing, notice, placement};
 
 use std::{

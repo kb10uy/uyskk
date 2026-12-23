@@ -52,7 +52,13 @@ use crate::ui::{
     notice::{self, Notice},
     placement,
 };
-use crate::{clipboard, dictionary::ServerDictionary, guard, key, log, mode, server, thread_bound::ThreadBound};
+use crate::{
+    dictionary::ServerDictionary,
+    guard,
+    input::{clipboard, key, mode},
+    log, server,
+    thread_bound::ThreadBound,
+};
 
 mod activation;
 mod candidate_ui;
