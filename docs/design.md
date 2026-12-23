@@ -60,6 +60,32 @@ The process that owns the dictionaries keeps the personal dictionary in memory a
 
 An append-only log would lose nothing, but it needs compaction and the extra complexity is not worth it.
 
+### Numeric conversion
+
+Numbers typed in a reading are converted through entries that have `#` in their place, as in DDSKK. `Numeric` in `uyskk-dictionary` does it in front of the other dictionaries, so the engine sees only the final candidates.
+
+- A reading with digits is started with `StartReading`, `Q` by default, since a digit is not a conversion point.
+- Each run of ASCII digits in the stem becomes `#`, so `12かい` also looks up `#かい`, and `1がつ2にち` looks up `#がつ#にち`. The okurigana stays as it is.
+- The reading as typed is looked up first and its candidates come first. The candidates of the numeric entry follow, and a text that is already there is not repeated.
+- In a candidate, `#` and a digit take the next number of the reading, in order. A candidate that asks for more numbers than the reading has, or for a form that does not exist, is left out. A `#` without a digit stays as it is. A candidate without any `#` is offered unchanged.
+
+| Form | `1234` becomes |
+| --- | --- |
+| `#0` | `1234`, as typed |
+| `#1` | `１２３４` |
+| `#2` | `一二三四` |
+| `#3` | `千二百三十四`, with 万, 億 and so on up to 無量大数, and nothing for more than 72 digits |
+| `#4` | Every candidate of the number looked up as a reading of its own |
+| `#5` | `壱阡弐百参拾四`, with 萬 and the units of `#3` above it |
+| `#8` | `1,234` |
+| `#9` | Two digits only, as a shogi square: `76` becomes `７六` |
+
+- `#3`, `#5` and `#8` ignore leading zeros. `#3` leaves out the 一 before 十, 百 and 千 but not before 万 and the units above it, as DDSKK does: `11000` is `一万千`.
+- A candidate of a numeric entry carries the entry as its source. Learning it promotes the entry under the numeric reading, so `#3回` comes first for every number afterwards. Forgetting works the same way.
+- A registered word is learned under the reading as typed, since it has no source. It does not stand for other numbers.
+
+The shelf puts `Numeric` around the dictionaries it serves, and the REPL does the same.
+
 ## Proposed implementation
 
 The crate boundaries, file names, and development sequence below are tentative.
@@ -113,9 +139,10 @@ The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user
 Messages are frames of a four-byte length and a body. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
 
 - A connection starts with the client sending its protocol version. The server answers with the highest version both support, and the client gives up unless that is its own. An application keeps the DLL it loaded until it restarts, so a new server keeps serving the DLLs of earlier versions.
-- A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
-- A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
+- A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations and sources, or an error message.
+- A learning request carries the same key and the text and source of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
+- Sources were added in version 7. The server reads requests of a client of an earlier version without them and leaves them out of its answers.
 - A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.

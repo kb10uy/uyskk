@@ -1,9 +1,11 @@
 mod decode;
+mod numeric;
 mod parse;
 mod personal;
 
 use std::{collections::HashMap, fmt, fs, io, path::Path};
 
+pub use numeric::Numeric;
 use parse::Entry;
 pub use personal::PersonalDictionary;
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
@@ -140,7 +142,7 @@ impl Dictionary for SkkDictionary {
     }
 }
 
-fn merge(candidates: impl IntoIterator<Item = Candidate>) -> Vec<Candidate> {
+pub(crate) fn merge(candidates: impl IntoIterator<Item = Candidate>) -> Vec<Candidate> {
     let mut merged: Vec<Candidate> = Vec::new();
     for candidate in candidates {
         match merged.iter_mut().find(|existing| existing.text == candidate.text) {

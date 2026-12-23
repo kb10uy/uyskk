@@ -30,7 +30,7 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
     let dictionary = service.dictionary();
     let mut spoken = VERSION;
     loop {
-        let response = match Request::decode(&read_frame(&mut reader)?)? {
+        let response = match Request::decode_version(&read_frame(&mut reader)?, spoken)? {
             Request::Hello { version } => {
                 spoken = version.min(VERSION);
                 Response::Hello { version: spoken }
@@ -39,8 +39,8 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
                 Ok(candidates) => Response::Candidates(candidates),
                 Err(error) => Response::Error(error.to_string()),
             },
-            Request::Learn { key, text } => done(dictionary.learn(&key.key(), &Candidate::new(text))),
-            Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
+            Request::Learn { key, text, source } => done(dictionary.learn(&key.key(), &chosen(text, source))),
+            Request::Forget { key, text, source } => done(dictionary.forget(&key.key(), &chosen(text, source))),
             Request::Settings => Response::Settings(service.settings()),
             Request::Reload => done(service.reload()),
             Request::Complete { prefix } => match dictionary.complete(&prefix) {
@@ -49,6 +49,13 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
             },
         };
         write_frame(&mut writer, &response.encode(spoken))?;
+    }
+}
+
+fn chosen(text: String, source: Option<String>) -> Candidate {
+    Candidate {
+        source,
+        ..Candidate::new(text)
     }
 }
 
@@ -103,7 +110,8 @@ mod tests {
         }
 
         fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-            let forgotten = format!("forget {} {}", key.stem, candidate.text);
+            let source = candidate.source.as_deref().unwrap_or("");
+            let forgotten = format!("forget {} {} {source}", key.stem, candidate.text);
             self.0.lock().unwrap().push(forgotten);
             Ok(())
         }
@@ -116,6 +124,7 @@ mod tests {
         Request::Learn {
             key,
             text: text.to_owned(),
+            source: None,
         }
     }
 
@@ -315,17 +324,21 @@ mod tests {
     #[test]
     fn passes_what_was_chosen_to_the_dictionary() {
         let dictionary = Recording::default();
-        let Request::Learn { key, text } = learn("かんじ", None, "感じ") else {
+        let Request::Learn { key, text, .. } = learn("かんじ", None, "感じ") else {
             unreachable!();
         };
         let requests = [
             learn("かんじ", None, "漢字"),
             learn("おく", Some(('r', "り")), "送"),
-            Request::Forget { key, text },
+            Request::Forget {
+                key,
+                text,
+                source: Some("#1感じ".to_owned()),
+            },
         ];
         let (responses, _) = answers(&requests, &dictionary);
         assert_eq!(responses, [Response::Done, Response::Done, Response::Done]);
-        let expected = ["かんじ  漢字", "おく り 送", "forget かんじ 感じ"];
+        let expected = ["かんじ  漢字", "おく り 送", "forget かんじ 感じ #1感じ"];
         assert_eq!(*dictionary.0.lock().unwrap(), expected);
         let (responses, _) = answers(&requests[..1], &Failing);
         assert_eq!(responses, [Response::Error("read-only".to_owned())]);

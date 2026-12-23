@@ -10,7 +10,7 @@ use std::{
 };
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
-use uyskk_dictionary::DictionaryStack;
+use uyskk_dictionary::{DictionaryStack, Numeric};
 use uyskk_protocol::FrontendSettings;
 
 use learning::{Learner, Loading, Refusing, Unavailable};
@@ -131,15 +131,15 @@ impl Shelf {
 
 impl Dictionary for Shelf {
     fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
-        self.dictionaries().lookup(key)
+        Numeric(self.dictionaries()).lookup(key)
     }
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-        self.dictionaries().learn(key, candidate)
+        Numeric(self.dictionaries()).learn(key, candidate)
     }
 
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-        self.dictionaries().forget(key, candidate)
+        Numeric(self.dictionaries()).forget(key, candidate)
     }
 
     fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
@@ -230,6 +230,22 @@ mod tests {
         assert_eq!(texts(&shelf, "とうろく"), ["登録"]);
         let annotated = shelf.lookup(&key("かんじ")).unwrap();
         assert_eq!(annotated[1].annotation.as_deref(), Some("文字"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn converts_numbers_and_learns_the_entry_that_converted_them() {
+        let directory = scratch("numeric");
+        fs::write(directory.join("config").join("base.dic"), "#かい /#1回/#3回/\n").unwrap();
+        configure(&directory, "[[dictionaries]]\npath = \"base.dic\"\n");
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        assert_eq!(texts(&shelf, "12かい"), ["１２回", "十二回"]);
+        let chosen = shelf.lookup(&key("12かい")).unwrap().remove(1);
+        shelf.learn(&key("12かい"), &chosen).unwrap();
+        assert_eq!(texts(&shelf, "3かい"), ["三回", "３回"]);
+        shelf.save();
+        let saved = fs::read_to_string(directory.join("data").join(PERSONAL)).unwrap();
+        assert!(saved.contains("#かい /#3回/\n"), "{saved}");
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -38,8 +38,8 @@ fn main() -> windows::core::Result<()> {
     let items: Vec<Candidate> = ENTRIES
         .iter()
         .map(|(text, annotation)| Candidate {
-            text: (*text).to_owned(),
             annotation: annotation.map(str::to_owned),
+            ..Candidate::new(*text)
         })
         .collect();
     let selected = selected.min(items.len() - 1);

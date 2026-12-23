@@ -170,6 +170,7 @@ impl Dictionary for ServerDictionary {
         self.change(Request::Learn {
             key: key.into(),
             text: candidate.text.clone(),
+            source: candidate.source.clone(),
         })
     }
 
@@ -177,6 +178,7 @@ impl Dictionary for ServerDictionary {
         self.change(Request::Forget {
             key: key.into(),
             text: candidate.text.clone(),
+            source: candidate.source.clone(),
         })
     }
 
@@ -227,8 +229,10 @@ mod tests {
         let response = match Request::decode(&read_frame(stream)?)? {
             Request::Hello { .. } => Response::Hello { version: VERSION },
             Request::Lookup(lookup) => respond(&lookup.stem),
-            Request::Learn { key, text } => respond(&format!("{} {text}", key.stem)),
-            Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
+            Request::Learn { key, text, source } => {
+                respond(&format!("{} {text}{}", key.stem, source.unwrap_or_default()))
+            }
+            Request::Forget { key, text, .. } => respond(&format!("forget {} {text}", key.stem)),
             Request::Settings => Response::Settings(settings()),
             Request::Reload => respond("reload"),
             Request::Complete { prefix } => respond(&format!("complete {prefix}")),
@@ -282,8 +286,8 @@ mod tests {
     #[test]
     fn tells_the_server_what_was_chosen() {
         let name = unique_name();
-        let server = serve(&name, &[4], |request| match request {
-            "かんじ 漢字" | "forget かんじ 漢字" => Response::Done,
+        let server = serve(&name, &[5], |request| match request {
+            "かんじ 漢字" | "forget かんじ 漢字" | "3かい ３回#1回" => Response::Done,
             "かんじ 感じ" => Response::Error("read-only".to_owned()),
             _ => Response::Candidates(Vec::new()),
         });
@@ -294,6 +298,15 @@ mod tests {
         };
         assert_eq!(dictionary.learn(&key, &Candidate::new("漢字")), Ok(()));
         assert_eq!(dictionary.forget(&key, &Candidate::new("漢字")), Ok(()));
+        let generated = Candidate {
+            source: Some("#1回".to_owned()),
+            ..Candidate::new("３回")
+        };
+        let numeric = LookupKey {
+            stem: "3かい",
+            okuri: None,
+        };
+        assert_eq!(dictionary.learn(&numeric, &generated), Ok(()));
         assert_eq!(
             dictionary.learn(&key, &Candidate::new("感じ")),
             Err(DictionaryError::new("read-only"))

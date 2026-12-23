@@ -88,7 +88,11 @@ fn push_candidate(field: &str, candidates: &mut Vec<Candidate>) -> ParseResult<(
     }
     if let Some(text) = literal(text)? {
         let annotation = literal(annotation)?.filter(|s| !s.is_empty());
-        candidates.push(Candidate { text, annotation });
+        candidates.push(Candidate {
+            text,
+            annotation,
+            source: None,
+        });
     }
     Ok(())
 }

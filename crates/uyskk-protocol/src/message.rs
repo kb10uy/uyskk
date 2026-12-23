@@ -6,7 +6,7 @@ use std::{
 
 use uyskk_core::{Candidate, CandidateList, Config, Function, KeyEvent, Keymap, LookupKey, Okuri, RomajiTable};
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
@@ -21,6 +21,7 @@ const ERROR: u8 = 3;
 const DONE: u8 = 4;
 const READINGS: u8 = 6;
 const FIRST_WITH_KEYMAP: u32 = 4;
+const FIRST_WITH_SOURCES: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OkuriText {
@@ -131,13 +132,25 @@ impl FrontendSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Hello { version: u32 },
+    Hello {
+        version: u32,
+    },
     Lookup(Lookup),
-    Learn { key: Lookup, text: String },
-    Forget { key: Lookup, text: String },
+    Learn {
+        key: Lookup,
+        text: String,
+        source: Option<String>,
+    },
+    Forget {
+        key: Lookup,
+        text: String,
+        source: Option<String>,
+    },
     Settings,
     Reload,
-    Complete { prefix: String },
+    Complete {
+        prefix: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,15 +281,17 @@ impl Request {
                 body.push(LOOKUP);
                 put_lookup(&mut body, lookup);
             }
-            Self::Learn { key, text } => {
+            Self::Learn { key, text, source } => {
                 body.push(LEARN);
                 put_lookup(&mut body, key);
                 put_text(&mut body, text);
+                put_optional(&mut body, source.as_deref(), put_text);
             }
-            Self::Forget { key, text } => {
+            Self::Forget { key, text, source } => {
                 body.push(FORGET);
                 put_lookup(&mut body, key);
                 put_text(&mut body, text);
+                put_optional(&mut body, source.as_deref(), put_text);
             }
             Self::Settings => body.push(SETTINGS),
             Self::Reload => body.push(RELOAD),
@@ -289,17 +304,28 @@ impl Request {
     }
 
     pub fn decode(body: &[u8]) -> io::Result<Self> {
+        Self::decode_version(body, VERSION)
+    }
+
+    /// Decode a request from a client that speaks an earlier version.
+    pub fn decode_version(body: &[u8], version: u32) -> io::Result<Self> {
         let mut fields = Fields(body);
+        let source = |fields: &mut Fields<'_>| match version >= FIRST_WITH_SOURCES {
+            true => fields.optional(Fields::text),
+            false => Ok(None),
+        };
         let request = match fields.u8()? {
             HELLO => Self::Hello { version: fields.u32()? },
             LOOKUP => Self::Lookup(fields.lookup()?),
             LEARN => Self::Learn {
                 key: fields.lookup()?,
                 text: fields.text()?,
+                source: source(&mut fields)?,
             },
             FORGET => Self::Forget {
                 key: fields.lookup()?,
                 text: fields.text()?,
+                source: source(&mut fields)?,
             },
             SETTINGS => Self::Settings,
             RELOAD => Self::Reload,
@@ -324,6 +350,9 @@ impl Response {
                 for candidate in candidates {
                     put_text(&mut body, &candidate.text);
                     put_optional(&mut body, candidate.annotation.as_deref(), put_text);
+                    if version >= FIRST_WITH_SOURCES {
+                        put_optional(&mut body, candidate.source.as_deref(), put_text);
+                    }
                 }
             }
             Self::Error(message) => {
@@ -373,6 +402,7 @@ impl Response {
                     candidates.push(Candidate {
                         text: fields.text()?,
                         annotation: fields.optional(Fields::text)?,
+                        source: fields.optional(Fields::text)?,
                     });
                 }
                 Self::Candidates(candidates)
@@ -494,13 +524,15 @@ mod tests {
                     }),
                 },
                 text: "送".to_owned(),
+                source: None,
             },
             Request::Forget {
                 key: Lookup {
-                    stem: "かんじ".to_owned(),
+                    stem: "#かい".to_owned(),
                     okuri: None,
                 },
-                text: "感じ".to_owned(),
+                text: "３回".to_owned(),
+                source: Some("#1回".to_owned()),
             },
             Request::Settings,
             Request::Reload,
@@ -516,13 +548,17 @@ mod tests {
     #[test]
     fn responses_round_trip() {
         let annotated = Candidate {
-            text: "架\t/;\n".to_owned(),
             annotation: Some("橋を架ける".to_owned()),
+            ..Candidate::new("架\t/;\n")
+        };
+        let generated = Candidate {
+            source: Some("#3".to_owned()),
+            ..Candidate::new("三")
         };
         let responses = [
             Response::Hello { version: 7 },
             Response::Candidates(Vec::new()),
-            Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new("")]),
+            Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new(""), generated]),
             Response::Error("辞書を読めません".to_owned()),
             Response::Done,
             Response::Settings(customized()),
@@ -533,6 +569,34 @@ mod tests {
         for response in responses {
             assert_eq!(Response::decode(&response.encode(VERSION)).unwrap(), response);
         }
+    }
+
+    #[test]
+    fn an_earlier_version_learns_and_gets_candidates_without_sources() {
+        let key = Lookup {
+            stem: "かんじ".to_owned(),
+            okuri: None,
+        };
+        let mut body = vec![LEARN];
+        put_lookup(&mut body, &key);
+        put_text(&mut body, "漢字");
+        let learn = Request::Learn {
+            key,
+            text: "漢字".to_owned(),
+            source: None,
+        };
+        assert_eq!(Request::decode_version(&body, 6).unwrap(), learn);
+        assert!(Request::decode(&body).is_err());
+        let generated = Candidate {
+            source: Some("#3".to_owned()),
+            ..Candidate::new("三")
+        };
+        let earlier = Response::Candidates(vec![generated]).encode(6);
+        assert_eq!(earlier, Response::Candidates(vec![Candidate::new("三")]).encode(6));
+        assert_eq!(
+            earlier.len() + 1,
+            Response::Candidates(vec![Candidate::new("三")]).encode(VERSION).len()
+        );
     }
 
     #[test]

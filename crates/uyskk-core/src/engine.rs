@@ -574,10 +574,12 @@ impl Engine {
             | Function::PreviousRow
             | Function::NextPage
             | Function::PreviousPage
-            | Function::PurgeCandidate => {
-                matches!(self.state, State::Selecting(_))
+            | Function::PurgeCandidate
+            | Function::Suffix => matches!(self.state, State::Selecting(_)),
+            Function::Prefix => {
+                matches!(&self.state, State::Composing(composing) if composing.okuri.is_none() && !composing.abbrev)
             }
-            Function::Abbrev => !matches!(self.state, State::Composing(_)),
+            Function::Abbrev | Function::StartReading => !matches!(self.state, State::Composing(_)),
             Function::Complete
             | Function::CursorBackward
             | Function::CursorForward
@@ -666,9 +668,14 @@ impl Engine {
             Function::CursorBackward | Function::CursorForward | Function::CursorStart | Function::CursorEnd => {
                 self.move_cursor(function);
             }
-            Function::Abbrev => {
+            Function::Prefix => self.prefix(result),
+            Function::Suffix => {
                 self.commit(self.mode, result);
-                self.state = State::Composing(Composing::new(String::new(), true));
+                self.state = State::Composing(Composing::new(">".to_owned(), false));
+            }
+            Function::Abbrev | Function::StartReading => {
+                self.commit(self.mode, result);
+                self.state = State::Composing(Composing::new(String::new(), function == Function::Abbrev));
             }
         }
     }
@@ -868,6 +875,18 @@ impl Engine {
         };
         composing.replace(completion.readings[completion.index].clone());
         self.completion = Some(completion);
+    }
+
+    fn prefix(&mut self, result: &mut ProcessResult) {
+        let State::Composing(composing) = &mut self.state else {
+            return;
+        };
+        composing.insert(&self.config.romaji.flush(&mut self.pending));
+        let empty = composing.reading.is_empty();
+        composing.replace(format!("{}>", composing.reading));
+        if !empty {
+            self.convert(result);
+        }
     }
 
     fn move_cursor(&mut self, function: Function) {

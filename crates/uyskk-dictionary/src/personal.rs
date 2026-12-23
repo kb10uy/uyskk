@@ -196,8 +196,8 @@ mod tests {
     fn learns_the_text_without_the_annotation() {
         let dictionary = PersonalDictionary::default();
         let candidate = Candidate {
-            text: "漢字".to_owned(),
             annotation: Some("文字".to_owned()),
+            ..Candidate::new("漢字")
         };
         dictionary.learn(&key("かんじ"), &candidate).unwrap();
         assert_eq!(dictionary.lookup(&key("かんじ")).unwrap(), [Candidate::new("漢字")]);

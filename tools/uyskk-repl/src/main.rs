@@ -6,7 +6,7 @@ use std::{
 };
 
 use uyskk_core::{Config, Dictionary, Engine, KeyEvent, MemoryDictionary};
-use uyskk_dictionary::{DictionaryStack, SkkDictionary};
+use uyskk_dictionary::{DictionaryStack, Numeric, SkkDictionary};
 
 const ENTRIES: &[(&str, &[&str])] = &[
     ("にほんご", &["日本語"]),
@@ -26,7 +26,7 @@ fn load_dictionary() -> io::Result<Arc<dyn Dictionary>> {
         for (key, candidates) in ENTRIES {
             dictionary.insert(key, candidates);
         }
-        return Ok(Arc::new(dictionary));
+        return Ok(Arc::new(Numeric(dictionary)));
     }
     let usage = || {
         io::Error::new(
@@ -53,7 +53,7 @@ fn load_dictionary() -> io::Result<Arc<dyn Dictionary>> {
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
         stack.push(dictionary);
     }
-    Ok(Arc::new(stack))
+    Ok(Arc::new(Numeric(stack)))
 }
 
 fn main() -> io::Result<()> {

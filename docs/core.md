@@ -127,6 +127,9 @@ Functions apply as follows.
 | `CursorForward` | `Right`, `C-f` | In ▽ without okurigana |
 | `CursorStart` | `Home`, `C-a` | In ▽ without okurigana |
 | `CursorEnd` | `End`, `C-e` | In ▽ without okurigana |
+| `Prefix` | `>` | In ▽ without okurigana, except an abbrev reading |
+| `Suffix` | `>` | In ▼ |
+| `StartReading` | `Q` | In the normal state and ▼ |
 
 `HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
 
@@ -164,6 +167,7 @@ Text input goes through the romaji converter and the result is committed. A conv
 - `Backspace` removes the last romaji character, then the last okurigana character, then the reading character before the cursor. With nothing left it returns to normal.
 - The cursor functions move the cursor in the reading, as described below.
 - `Complete` starts a completion of the reading.
+- `Prefix` converts the reading as a prefix.
 
 ### Cursor
 
@@ -183,6 +187,19 @@ The reading has a cursor, at its end unless a cursor function moves it. It stays
 - Every other key ends the completion and is handled as in ▽, with the reading that is shown. `SPC` converts it, and kana typed joins it. `.` and `,` are text input again from then on.
 - An abbrev reading is completed by the readings that the dictionary holds for it, and stays literal.
 - The snapshot has no completion list. The preedit shows the reading.
+
+### Prefixes and suffixes
+
+Prefixes and suffixes are dictionary entries whose reading ends or starts with `>`, as in DDSKK, such as `ちょう> /超/` and `>し /氏/`.
+
+- `Prefix` flushes the pending romaji, appends `>` to the reading wherever the cursor is, and converts it as `NextCandidate` does. `C h o u >` shows `▼超`, and the next conversion point commits it as any text input does. On an empty reading it only makes the reading `>`.
+- `Suffix` commits the candidate and starts ▽ with the reading `>`. `K a n e d a SPC > s i SPC` commits `金田` and shows `▼氏`.
+- The `>` stays in the reading when ▼ returns to ▽ and in a registration, so a word that no dictionary has is registered as a prefix or a suffix.
+- In an abbrev reading and in the normal state, `>` is a character.
+
+### Starting a reading
+
+`StartReading` starts ▽ with an empty reading, as `Q` does in DDSKK, for a reading that does not begin with a conversion point. It first flushes the pending romaji, or commits the candidate in ▼. `Q 1 2 k a i` shows `▽12かい`, which numeric conversion looks up. In ▽ it does not apply, so `Q` joins the reading.
 
 ### Abbrev
 
@@ -224,6 +241,7 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `Backspace` commits the candidate without its last character.
 - `PurgeCandidate` asks whether to delete the candidate, showing `[削除?(Y/n)]` after it. `Y` tells the dictionary to forget it and returns to ▽ with the okurigana joined. Any other key returns to ▼ and does nothing else. A candidate that another dictionary also offers comes back at the next lookup, without the place that learning gave it.
 - A mode change commits the candidate and switches.
+- `Suffix` commits the candidate and starts a suffix, as described under "Prefixes and suffixes".
 - Text input commits the candidate and is then handled as in the normal state.
 
 ### Pasting
@@ -287,6 +305,12 @@ pub struct LookupKey<'a> {
     pub okuri: Option<Okuri<'a>>,
 }
 
+pub struct Candidate {
+    pub text: String,
+    pub annotation: Option<String>,
+    pub source: Option<String>,
+}
+
 pub struct Okuri<'a> {
     pub consonant: char,
     pub kana: &'a str,
@@ -299,6 +323,7 @@ pub struct Okuri<'a> {
 - `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
 - `complete` returns the readings without okurigana that are longer than the prefix and start with it, in the order to offer them. A dictionary that cannot complete returns none, which is the default. Among the dictionaries uySKK reads, only the personal dictionary completes.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
+- A candidate that a dictionary generated from an entry carries the text of the entry as `source`. The engine passes the candidate back as it is to `learn` and `forget`, and the dictionary keeps the entry instead of the text, so that `#1回` is learned rather than `１２回`. A registered word has no source.
 - `MemoryDictionary` is a small implementation for tests and tools. Its keys are in SKK style, the stem followed by the okurigana consonant. It completes from all of its keys without okurigana.
 
 ## Configuration data
@@ -330,7 +355,7 @@ Positions inside text are UTF-8 byte offsets on character boundaries. Frontends 
 Default behavior follows DDSKK's defaults, with these exceptions.
 
 - `Enter` while composing commits and does not insert a newline, as CorvusSKK does. See "From key to state transition" for why.
-- `Q`, `X`, and other DDSKK commands outside the first scope are ordinary characters for now.
+- Other DDSKK commands outside the first scope are ordinary characters for now.
 
 ## Testing
 
@@ -353,13 +378,11 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, cursor movement in ▽, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, cursor movement in ▽, prefixes and suffixes, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |
 | Narrowing and a completion list | Sub-states of ▽, with a completion list in the snapshot |
 | Reconversion | A command that carries text, as pasting does |
-| Prefixes and suffixes, numeric conversion | New functions and lookup key forms |
 | Sticky conversion point | An entry in the conversion point table |
 | Deferred romaji rules for kana keyboards | A flag on a romaji rule |
-| Learning generated candidates | A candidate keeps the source text to write back |

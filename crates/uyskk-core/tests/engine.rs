@@ -125,7 +125,7 @@ fn types_kana() {
         (H, "x a", "", "ぁ", H),
         (H, "x t u", "", "っ", H),
         (H, "1 2 !", "", "12!", H),
-        (H, "X Q", "", "XQ", H),
+        (H, "X", "", "X", H),
         (H, "あ", "", "あ", H),
         (K, "t e s u t o", "", "テスト", K),
         (K, "v u", "", "ヴ", K),
@@ -1443,4 +1443,70 @@ fn leaves_the_cursor_keys_to_the_application_while_idle() {
     let engine = engine();
     assert_eq!(consumes(&engine, "Left Right Home End"), [false; 4]);
     assert_eq!(consumes(&engine, "C-b C-f C-a C-e"), [false; 4]);
+}
+
+fn affix_engine() -> Engine {
+    let mut dictionary = dictionary();
+    dictionary.insert("ちょう>", &["超"]);
+    dictionary.insert(">し", &["氏"]);
+    dictionary.insert("おおがた", &["大型"]);
+    dictionary.insert("かねだ", &["金田"]);
+    engine_with(Arc::new(dictionary))
+}
+
+#[test]
+fn converts_prefixes_and_suffixes() {
+    let rows: &[(InputMode, &str, &str, &str)] = &[
+        (H, "C h o u >", "▼超", ""),
+        (H, "C h o u > C-j", "", "超"),
+        (H, "C h o u > O o g a t a SPC", "▼大型", "超"),
+        (H, "C h o u > C-g", "▽ちょう>", ""),
+        (H, "C h o u n >", "[登録:ちょうん>]", ""),
+        (H, "K a n j i Left >", "[登録:かんじ>]", ""),
+        (H, "K a n e d a SPC >", "▽>", "金田"),
+        (H, "K a n e d a SPC > s i SPC", "▼氏", "金田"),
+        (H, "K a n e d a SPC > s i SPC C-j", "", "金田氏"),
+        (H, "K DEL >", "▽>", ""),
+        (H, "K DEL > s i SPC", "▼氏", ""),
+        (K, "K a n e d a SPC >", "▽>", "金田"),
+        (H, ">", "", ">"),
+        (H, "/ a >", "▽a>", ""),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = affix_engine();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[test]
+fn starts_a_reading_that_takes_numbers() {
+    let mut dictionary = dictionary();
+    dictionary.insert("12かい", &["12階"]);
+    let rows: &[(InputMode, &str, &str, &str)] = &[
+        (H, "Q", "▽", ""),
+        (H, "Q 1 2 k a i", "▽12かい", ""),
+        (H, "Q 1 2 k a i SPC", "▼12階", ""),
+        (H, "k Q", "▽", ""),
+        (H, "n Q", "▽", "ん"),
+        (H, "K a n j i SPC Q", "▽", "漢字"),
+        (H, "Q k a Q", "▽かQ", ""),
+        (H, "Q C-g", "", ""),
+        (K, "Q 1 k a i", "▽1カイ", ""),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = engine_with(Arc::new(dictionary.clone()));
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{mode:?}: {keys}"
+        );
+    }
 }

@@ -29,6 +29,9 @@ pub enum Function {
     CursorForward,
     CursorStart,
     CursorEnd,
+    Prefix,
+    Suffix,
+    StartReading,
 }
 
 const NORMAL: u8 = 1;
@@ -54,15 +57,17 @@ impl Function {
             | Self::PreviousRow
             | Self::NextPage
             | Self::PreviousPage
-            | Self::PurgeCandidate => SELECTING,
-            Self::Abbrev => NORMAL | SELECTING,
+            | Self::PurgeCandidate
+            | Self::Suffix => SELECTING,
+            Self::Abbrev | Self::StartReading => NORMAL | SELECTING,
             Self::Complete
             | Self::NextCompletion
             | Self::PreviousCompletion
             | Self::CursorBackward
             | Self::CursorForward
             | Self::CursorStart
-            | Self::CursorEnd => COMPOSING,
+            | Self::CursorEnd
+            | Self::Prefix => COMPOSING,
         }
     }
 
@@ -117,6 +122,9 @@ impl FromStr for Function {
             "cursor_forward" => Self::CursorForward,
             "cursor_start" => Self::CursorStart,
             "cursor_end" => Self::CursorEnd,
+            "prefix" => Self::Prefix,
+            "suffix" => Self::Suffix,
+            "start_reading" => Self::StartReading,
             _ => return Err(ParseFunctionError(name.to_owned())),
         })
     }
@@ -193,6 +201,9 @@ impl Default for Keymap {
             (KeyEvent::ctrl(Key::Char('a')), Function::CursorStart),
             (KeyEvent::new(Key::End), Function::CursorEnd),
             (KeyEvent::ctrl(Key::Char('e')), Function::CursorEnd),
+            (KeyEvent::new(Key::Char('>')), Function::Prefix),
+            (KeyEvent::new(Key::Char('>')), Function::Suffix),
+            (KeyEvent::new(Key::Char('Q')), Function::StartReading),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
@@ -227,6 +238,7 @@ mod tests {
                 KeyEvent::new(Key::Left),
                 &[Function::PreviousPage, Function::CursorBackward],
             ),
+            (KeyEvent::new(Key::Char('>')), &[Function::Prefix, Function::Suffix]),
             (KeyEvent::new(Key::Char('a')), &[]),
             (KeyEvent::ctrl(Key::Space), &[]),
         ];

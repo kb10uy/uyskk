@@ -16,6 +16,8 @@ pub struct LookupKey<'a> {
 pub struct Candidate {
     pub text: String,
     pub annotation: Option<String>,
+    /// The text of the entry that generated this candidate, which is what learning keeps.
+    pub source: Option<String>,
 }
 
 impl Candidate {
@@ -23,6 +25,7 @@ impl Candidate {
         Self {
             text: text.into(),
             annotation: None,
+            source: None,
         }
     }
 }
