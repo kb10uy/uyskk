@@ -12,6 +12,7 @@ repository = "https://github.com/kb10uy/uyskk"
 [workspace.dependencies]
 uyskk-core = { path = "crates/uyskk-core" }
 uyskk-dictionary = { path = "crates/uyskk-dictionary" }
+uyskk-lua = { path = "crates/uyskk-lua" }
 uyskk-protocol = { path = "crates/uyskk-protocol" }
 uyskk-shelf = { path = "crates/uyskk-shelf" }
 

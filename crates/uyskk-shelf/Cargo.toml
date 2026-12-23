@@ -13,4 +13,5 @@ serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 uyskk-core.workspace = true
 uyskk-dictionary.workspace = true
+uyskk-lua.workspace = true
 uyskk-protocol.workspace = true

@@ -11,3 +11,4 @@ publish = false
 [dependencies]
 uyskk-core.workspace = true
 uyskk-dictionary.workspace = true
+uyskk-lua.workspace = true

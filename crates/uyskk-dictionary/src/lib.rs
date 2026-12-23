@@ -10,9 +10,16 @@ use parse::Entry;
 pub use personal::PersonalDictionary;
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 
+/// Code that a dictionary names, which generates the candidates of its `(lua …)` calls.
+pub trait Code: Send + Sync {
+    /// The candidates of a call, or none if it fails.
+    fn call(&self, function: &str, arguments: &[String], key: &LookupKey<'_>) -> Vec<Candidate>;
+}
+
 #[derive(Default)]
 pub struct SkkDictionary {
     entries: HashMap<String, Entry>,
+    code: Option<Box<dyn Code>>,
 }
 
 impl SkkDictionary {
@@ -41,6 +48,28 @@ impl SkkDictionary {
         dictionary
     }
 
+    /// Run the `(lua …)` calls of the entries with this code, which are left out without it.
+    pub fn set_code(&mut self, code: impl Code + 'static) {
+        self.code = Some(Box::new(code));
+    }
+
+    fn evaluate(&self, candidate: &Candidate, key: &LookupKey<'_>) -> Vec<Candidate> {
+        let Some(source) = &candidate.source else {
+            return vec![candidate.clone()];
+        };
+        let (Some(code), Ok(Some((function, arguments)))) = (&self.code, parse::call(source)) else {
+            return Vec::new();
+        };
+        let generated = code.call(function, &arguments, key).into_iter();
+        generated
+            .map(|generated| Candidate {
+                text: generated.text,
+                annotation: generated.annotation.or_else(|| candidate.annotation.clone()),
+                source: Some(source.clone()),
+            })
+            .collect()
+    }
+
     /// Move a candidate to the front of its entry, adding what is missing.
     pub fn promote(&mut self, key: &LookupKey<'_>, text: &str) {
         let entry = self.entries.entry(name(key)).or_default();
@@ -67,9 +96,10 @@ impl SkkDictionary {
         let Some(entry) = self.entries.get_mut(&name) else {
             return;
         };
-        entry.candidates.retain(|candidate| candidate.text != text);
+        let kept = |candidate: &Candidate| candidate.source.is_some() || candidate.text != text;
+        entry.candidates.retain(kept);
         for (_, block) in &mut entry.blocks {
-            block.retain(|candidate| candidate.text != text);
+            block.retain(kept);
         }
         entry.blocks.retain(|(_, block)| !block.is_empty());
         if entry.candidates.is_empty() && entry.blocks.is_empty() {
@@ -97,7 +127,10 @@ fn name(key: &LookupKey<'_>) -> String {
 }
 
 fn move_to_front(candidates: &mut Vec<Candidate>, text: &str) {
-    let candidate = match candidates.iter().position(|candidate| candidate.text == text) {
+    let found = candidates
+        .iter()
+        .position(|candidate| candidate.source.is_none() && candidate.text == text);
+    let candidate = match found {
         Some(index) => candidates.remove(index),
         None => Candidate::new(text),
     };
@@ -140,10 +173,17 @@ impl Dictionary for SkkDictionary {
                 .filter(move |(kana, _)| key.okuri.is_some_and(|okuri| okuri.kana == kana) == typed)
                 .flat_map(|(_, candidates)| candidates)
         };
-        Ok(merge(
-            blocks(true).chain(&entry.candidates).chain(blocks(false)).cloned(),
-        ))
+        let candidates = blocks(true).chain(&entry.candidates).chain(blocks(false));
+        Ok(merge(candidates.flat_map(|candidate| self.evaluate(candidate, key))))
     }
+}
+
+/// Whether code generated the candidate, which is then neither learned nor forgotten.
+pub(crate) fn generated(candidate: &Candidate) -> bool {
+    candidate
+        .source
+        .as_deref()
+        .is_some_and(|source| source != candidate.text && matches!(parse::call(source), Ok(Some(_))))
 }
 
 pub(crate) fn merge(candidates: impl IntoIterator<Item = Candidate>) -> Vec<Candidate> {

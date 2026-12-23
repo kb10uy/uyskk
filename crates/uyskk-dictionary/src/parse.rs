@@ -28,7 +28,10 @@ fn write_text(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
 
 fn write_candidates(f: &mut fmt::Formatter<'_>, candidates: &[Candidate]) -> fmt::Result {
     for candidate in candidates {
-        write_text(f, &candidate.text)?;
+        match candidate.source {
+            Some(_) => f.write_str(&candidate.text)?,
+            None => write_text(f, &candidate.text)?,
+        }
         if let Some(annotation) = &candidate.annotation {
             f.write_char(';')?;
             write_text(f, annotation)?;
@@ -88,15 +91,39 @@ fn push_candidate(field: &str, candidates: &mut Vec<Candidate>) -> ParseResult<(
     if text.is_empty() {
         return Err("empty candidate");
     }
-    if let Some(text) = literal(text)? {
-        let annotation = literal(annotation)?.filter(|s| !s.is_empty());
-        candidates.push(Candidate {
-            text,
-            annotation,
-            source: None,
-        });
-    }
+    let (text, source) = match call(text)? {
+        Some(_) => (text.to_owned(), Some(text.to_owned())),
+        None => match literal(text)? {
+            Some(text) => (text, None),
+            None => return Ok(()),
+        },
+    };
+    let annotation = literal(annotation)?.filter(|s| !s.is_empty());
+    candidates.push(Candidate {
+        text,
+        annotation,
+        source,
+    });
     Ok(())
+}
+
+/// The function and the arguments of a `(lua …)` call.
+pub fn call(value: &str) -> ParseResult<Option<(&str, Vec<String>)>> {
+    let Some(body) = value
+        .strip_prefix("(lua")
+        .and_then(|s| s.strip_suffix(')'))
+        .filter(|s| s.starts_with(char::is_whitespace))
+    else {
+        return Ok(None);
+    };
+    let body = body.trim_start();
+    let (function, arguments) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+    let identifier = function.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && function.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !identifier {
+        return Ok(None);
+    }
+    Ok(strings(arguments)?.map(|arguments| (function, arguments)))
 }
 
 fn literal(value: &str) -> ParseResult<Option<String>> {
@@ -107,12 +134,17 @@ fn literal(value: &str) -> ParseResult<Option<String>> {
     else {
         return Ok((!is_lisp(value)).then(|| value.to_owned()));
     };
+    Ok(strings(args)?.map(|strings| strings.concat()).filter(|s| !s.is_empty()))
+}
+
+fn strings(args: &str) -> ParseResult<Option<Vec<String>>> {
     let mut args = args.trim();
-    let mut result = String::new();
+    let mut strings = Vec::new();
     while !args.is_empty() {
         let Some(string) = args.strip_prefix('"') else {
             return Ok(None);
         };
+        let mut result = String::new();
         let mut chars = string.chars();
         loop {
             match chars.next().ok_or("unterminated concat string")? {
@@ -135,9 +167,10 @@ fn literal(value: &str) -> ParseResult<Option<String>> {
                 c => result.push(c),
             }
         }
+        strings.push(result);
         args = chars.as_str().trim_start();
     }
-    Ok(Some(result).filter(|s| !s.is_empty()))
+    Ok(Some(strings))
 }
 
 fn is_lisp(value: &str) -> bool {
@@ -164,10 +197,29 @@ mod tests {
         );
         let (_, entry) = entry(line).unwrap();
         let texts: Vec<_> = entry.candidates.iter().map(|c| c.text.as_str()).collect();
-        assert_eq!(texts, ["I/O", "(T_T)", "(株)", "(c)", "(#)", "(x)"]);
+        assert_eq!(
+            texts,
+            ["I/O", r#"(lua today "x")"#, "(T_T)", "(株)", "(c)", "(#)", "(x)"]
+        );
         assert_eq!(entry.candidates[0].annotation.as_deref(), Some("a;b\\\""));
-        assert_eq!(entry.candidates[1].annotation.as_deref(), Some("(for) all"));
-        assert_eq!(entry.candidates[5].annotation, None);
+        assert_eq!(entry.candidates[1].source.as_deref(), Some(r#"(lua today "x")"#));
+        assert_eq!(entry.candidates[2].annotation.as_deref(), Some("(for) all"));
+        assert_eq!(entry.candidates[6].annotation, None);
+    }
+
+    #[test]
+    fn reads_lua_calls_with_string_arguments() {
+        assert_eq!(
+            call(r#"(lua today "%d\057%m" "")"#),
+            Ok(Some(("today", vec!["%d/%m".to_owned(), String::new()])))
+        );
+        assert_eq!(call("(lua today)"), Ok(Some(("today", vec![]))));
+        assert_eq!(call("(lua 1x)"), Ok(None));
+        assert_eq!(call("(lua today x)"), Ok(None));
+        assert_eq!(call("(luac today)"), Ok(None));
+        assert_eq!(call(r#"(lua today "x)"#), Err("unterminated concat string"));
+        let (_, entry) = entry("x /(lua 1x)/(lua)/").unwrap();
+        assert_eq!(entry.candidates, [Candidate::new("(lua)")]);
     }
 
     #[test]

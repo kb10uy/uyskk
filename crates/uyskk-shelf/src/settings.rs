@@ -9,6 +9,7 @@ use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
 use uyskk_core::CandidateList;
 use uyskk_dictionary::{DictionaryStack, SkkDictionary};
+use uyskk_lua::LuaCode;
 use uyskk_protocol::{FrontendSettings, RomajiRule};
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
@@ -87,6 +88,7 @@ pub struct PersonalFile {
 pub struct DictionaryFile {
     pub path: PathBuf,
     pub encoding: Option<String>,
+    pub lua: Option<PathBuf>,
 }
 
 fn rule((input, rule): (&String, &RuleSettings)) -> RomajiRule {
@@ -157,7 +159,7 @@ impl Settings {
     }
 
     /// Open what can be read, and say why the rest cannot.
-    pub fn open_dictionaries(&self, directory: &Path, mut warn: impl FnMut(String)) -> (DictionaryStack, Vec<String>) {
+    pub fn open_dictionaries(&self, directory: &Path, warn: fn(String)) -> (DictionaryStack, Vec<String>) {
         let mut stack = DictionaryStack::default();
         let mut unread = Vec::new();
         for file in &self.dictionaries {
@@ -166,7 +168,16 @@ impl Settings {
                 warn(format!("{}:{line}: {reason}", path.display()));
             });
             match loaded {
-                Ok(dictionary) => stack.push(dictionary),
+                Ok(mut dictionary) => {
+                    if let Some(lua) = &file.lua {
+                        let lua = directory.join(lua);
+                        match LuaCode::load(&lua, warn) {
+                            Ok(code) => dictionary.set_code(code),
+                            Err(error) => warn(format!("{}: {error}", lua.display())),
+                        }
+                    }
+                    stack.push(dictionary);
+                }
                 Err(error) => {
                     let reason = format!("{}: {error}", path.display());
                     warn(reason.clone());
@@ -180,7 +191,7 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process};
+    use std::{env, process, sync::Mutex};
 
     use uyskk_core::{Candidate, Dictionary, LookupKey};
 
@@ -214,6 +225,7 @@ mod tests {
             "encoding = \"euc-jp\"\n",
             "[[dictionaries]]\n",
             "path = \"personal.utf8\"\n",
+            "lua = \"personal.lua\"\n",
             "[personal_dictionary]\n",
             "path = \"learned.dic\"\n",
         );
@@ -223,10 +235,12 @@ mod tests {
             DictionaryFile {
                 path: "C:/dictionaries/SKK-JISYO.L".into(),
                 encoding: Some("euc-jp".to_owned()),
+                lua: None,
             },
             DictionaryFile {
                 path: "personal.utf8".into(),
                 encoding: None,
+                lua: Some("personal.lua".into()),
             },
         ];
         assert_eq!(settings.dictionaries, expected);
@@ -378,24 +392,36 @@ mod tests {
     fn later_files_take_priority_and_unreadable_ones_are_skipped() {
         let directory = scratch("open");
         fs::write(directory.join("base.utf8"), "かんじ /漢字/幹事/\nbroken\n").unwrap();
-        fs::write(directory.join("personal.utf8"), "かんじ /感じ/\n").unwrap();
-        let file = |path: PathBuf| DictionaryFile { path, encoding: None };
+        fs::write(directory.join("personal.utf8"), "かんじ /感じ/(lua kanji)/\n").unwrap();
+        fs::write(
+            directory.join("good.lua"),
+            "return { kanji = function() return '監事' end }",
+        )
+        .unwrap();
+        fs::write(directory.join("broken.lua"), "return {").unwrap();
+        let file = |path: PathBuf, lua: Option<&str>| DictionaryFile {
+            path,
+            encoding: None,
+            lua: lua.map(PathBuf::from),
+        };
         let settings = Settings {
             dictionaries: vec![
-                file("base.utf8".into()),
-                file("absent.utf8".into()),
-                file(directory.join("personal.utf8")),
+                file("base.utf8".into(), Some("broken.lua")),
+                file("absent.utf8".into(), None),
+                file(directory.join("personal.utf8"), Some("good.lua")),
             ],
             ..Settings::default()
         };
-        let mut warnings = Vec::new();
+        static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let stack = settings
-            .open_dictionaries(&directory, |warning| warnings.push(warning))
+            .open_dictionaries(&directory, |warning| WARNINGS.lock().unwrap().push(warning))
             .0;
-        assert_eq!(texts(&stack, "かんじ"), ["感じ", "漢字", "幹事"]);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(texts(&stack, "かんじ"), ["感じ", "監事", "漢字", "幹事"]);
+        let warnings = WARNINGS.lock().unwrap();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings[0].contains("base.utf8:2: "), "{warnings:?}");
-        assert!(warnings[1].contains("absent.utf8: "), "{warnings:?}");
+        assert!(warnings[1].contains("broken.lua: "), "{warnings:?}");
+        assert!(warnings[2].contains("absent.utf8: "), "{warnings:?}");
         fs::remove_dir_all(directory).unwrap();
     }
 }

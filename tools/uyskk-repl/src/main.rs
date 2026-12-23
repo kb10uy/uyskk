@@ -1,12 +1,14 @@
 use std::{
     env,
+    fmt::Display,
     io::{self, BufRead},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use uyskk_core::{Config, Dictionary, Engine, KeyEvent, MemoryDictionary};
 use uyskk_dictionary::{DictionaryStack, Numeric, SkkDictionary};
+use uyskk_lua::LuaCode;
 
 const ENTRIES: &[(&str, &[&str])] = &[
     ("にほんご", &["日本語"]),
@@ -31,27 +33,36 @@ fn load_dictionary() -> io::Result<Arc<dyn Dictionary>> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: uyskk-repl [[--encoding LABEL] --dict PATH]...",
+            "usage: uyskk-repl [[--encoding LABEL] [--lua PATH] --dict PATH]...",
         )
     };
     let mut stack = DictionaryStack::default();
-    while let Some(mut option) = args.next() {
-        let encoding = if option == "--encoding" {
-            let label = args.next().and_then(|arg| arg.into_string().ok()).ok_or_else(usage)?;
-            option = args.next().ok_or_else(usage)?;
-            Some(label)
-        } else {
-            None
-        };
-        if option != "--dict" {
-            return Err(usage());
+    let (mut encoding, mut lua) = (None, None);
+    while let Some(option) = args.next() {
+        let value = args.next().ok_or_else(usage)?;
+        match option.to_str() {
+            Some("--encoding") => encoding = Some(value.into_string().map_err(|_| usage())?),
+            Some("--lua") => lua = Some(PathBuf::from(value)),
+            Some("--dict") => {
+                let path = PathBuf::from(value);
+                let failed =
+                    |path: &Path, error: &dyn Display| io::Error::other(format!("{}: {error}", path.display()));
+                let mut dictionary = SkkDictionary::load(&path, encoding.take().as_deref(), |line, reason| {
+                    eprintln!("{}:{line}: {reason}", path.display());
+                })
+                .map_err(|error| io::Error::new(error.kind(), failed(&path, &error)))?;
+                if let Some(lua) = lua.take() {
+                    let code =
+                        LuaCode::load(&lua, |warning| eprintln!("{warning}")).map_err(|error| failed(&lua, &error))?;
+                    dictionary.set_code(code);
+                }
+                stack.push(dictionary);
+            }
+            _ => return Err(usage()),
         }
-        let path = PathBuf::from(args.next().ok_or_else(usage)?);
-        let dictionary = SkkDictionary::load(&path, encoding.as_deref(), |line, reason| {
-            eprintln!("{}:{line}: {reason}", path.display());
-        })
-        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
-        stack.push(dictionary);
+    }
+    if encoding.is_some() || lua.is_some() {
+        return Err(usage());
     }
     Ok(Arc::new(Numeric(stack)))
 }

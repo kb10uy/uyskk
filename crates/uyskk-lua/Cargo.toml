@@ -1,0 +1,13 @@
+[package]
+name = "uyskk-lua"
+description = "Lua code of uySKK dictionaries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+mlua = { version = "0.12", features = ["lua55", "send", "vendored"] }
+uyskk-core.workspace = true
+uyskk-dictionary.workspace = true

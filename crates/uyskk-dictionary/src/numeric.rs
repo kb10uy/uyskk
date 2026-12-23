@@ -1,6 +1,6 @@
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey, numeric_key};
 
-use crate::merge;
+use crate::{generated, merge};
 
 const KANJI: [&str; 10] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 const DAIJI: [&str; 10] = ["零", "壱", "弐", "参", "四", "伍", "六", "七", "八", "九"];
@@ -167,7 +167,7 @@ impl<D: Dictionary> Dictionary for Numeric<D> {
                     candidates.push(Candidate {
                         text,
                         annotation: entry.annotation.clone(),
-                        source: Some(entry.text.clone()),
+                        source: Some(entry.source.clone().unwrap_or_else(|| entry.text.clone())),
                     });
                 }
             }
@@ -176,12 +176,18 @@ impl<D: Dictionary> Dictionary for Numeric<D> {
     }
 
     fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        if generated(candidate) {
+            return Ok(());
+        }
         let (stem, _) = numeric_key(key.stem);
         let (key, candidate) = Self::source_key(key, candidate, &stem);
         self.0.learn(&key, &candidate)
     }
 
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        if generated(candidate) {
+            return Ok(());
+        }
         let (stem, _) = numeric_key(key.stem);
         let (key, candidate) = Self::source_key(key, candidate, &stem);
         self.0.forget(&key, &candidate)
