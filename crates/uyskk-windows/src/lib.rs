@@ -20,6 +20,8 @@ mod register;
 mod scope;
 mod server;
 mod text_service;
+#[cfg(test)]
+mod text_store;
 mod thread_bound;
 mod ui_element;
 

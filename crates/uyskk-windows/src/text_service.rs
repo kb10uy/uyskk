@@ -30,7 +30,7 @@ use windows::{
                 ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
                 ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TF_AE_NONE, TF_ANCHOR_END,
                 TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
-                TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
+                TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
             },
         },
     },
@@ -258,6 +258,21 @@ impl TextService_Impl {
         !disabled && !concealed.as_ref().is_some_and(|concealed| same(concealed, context))
     }
 
+    fn wants(&self, wparam: WPARAM, lparam: LPARAM) -> bool {
+        let engine = self.state.get().engine.borrow();
+        key::mode_switch(wparam, engine.snapshot().mode).is_some()
+            || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key))
+    }
+
+    fn takes_keys(&self, context: Option<&ITfContext>) -> bool {
+        if let Some(context) = context
+            && self.state.get().composition.borrow().is_none()
+        {
+            let _ = self.request_as(context, Edit::Inspect { chip: false }, TF_ES_SYNC | TF_ES_READ);
+        }
+        self.accepts_keys(context)
+    }
+
     fn request_inspection(&self, context: Option<&ITfContext>, chip: bool) {
         let Some(context) = context.cloned().or_else(|| self.focused_context()) else {
             return;
@@ -355,6 +370,10 @@ impl TextService_Impl {
     }
 
     fn request(&self, context: &ITfContext, edit: Edit, access: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
+        self.request_as(context, edit, TF_ES_ASYNCDONTCARE | access)
+    }
+
+    fn request_as(&self, context: &ITfContext, edit: Edit, flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
         let client_id = self.activation(|activation| activation.client_id)?;
         let session: ITfEditSession = Session {
             service: self.to_object(),
@@ -362,7 +381,7 @@ impl TextService_Impl {
             edit,
         }
         .into();
-        unsafe { context.RequestEditSession(client_id, &session, TF_ES_ASYNCDONTCARE | access) }?.ok()
+        unsafe { context.RequestEditSession(client_id, &session, flags) }?.ok()
     }
 
     fn update(
@@ -728,13 +747,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard(|| {
             self.hide_chip();
             self.hide_notice();
-            if !self.accepts_keys(context.as_ref()) {
-                return Ok(false.into());
-            }
-            let engine = self.state.get().engine.borrow();
-            let consumed = key::mode_switch(wparam, engine.snapshot().mode).is_some()
-                || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key));
-            Ok(consumed.into())
+            Ok((self.wants(wparam, lparam) && self.takes_keys(context.as_ref())).into())
         })
     }
 
@@ -746,7 +759,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard(|| {
             self.hide_chip();
             self.hide_notice();
-            if !self.accepts_keys(context.as_ref()) {
+            if !self.wants(wparam, lparam) || !self.takes_keys(context.as_ref()) {
                 return Ok(false.into());
             }
             if let Some(mode) = key::mode_switch(wparam, self.mode()) {
@@ -927,10 +940,19 @@ impl ITfEditSession_Impl for Session_Impl {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::TextServices::{TF_CLUIE_SELECTION, TF_CLUIE_STRING};
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_KANJI},
+        TextServices::{
+            IS_DEFAULT, IS_NUMERIC_PIN, IS_PASSWORD, ITextStoreACP, InputScope, TF_CLUIE_SELECTION, TF_CLUIE_STRING,
+            TF_POPF_ALL,
+        },
+    };
 
     use super::*;
-    use crate::ui_element::testing::{Event, page, seen, thread_manager, watch};
+    use crate::{
+        text_store::Store,
+        ui_element::testing::{Event, page, seen, thread_manager, watch},
+    };
 
     const EVERYTHING: u32 = 0x3f;
 
@@ -1039,5 +1061,108 @@ mod tests {
         unsafe { list.Show(true) }.unwrap();
         assert!(unsafe { list.IsShown() }.unwrap().as_bool());
         assert!(host.service.state.get().listing.borrow().is_none());
+    }
+
+    struct Field {
+        host: Host,
+        store: ComObject<Store>,
+        document: ITfDocumentMgr,
+        context: ITfContext,
+    }
+
+    impl Field {
+        fn new(scopes: &[InputScope]) -> Self {
+            let (thread_manager, client_id) = thread_manager();
+            let host = Host::new(&thread_manager, client_id);
+            let store = ComObject::new(Store::new(scopes));
+            let owner: IUnknown = store.to_interface::<ITextStoreACP>().cast().unwrap();
+            let document = unsafe { thread_manager.CreateDocumentMgr() }.unwrap();
+            let mut context = None;
+            let mut cookie = 0;
+            unsafe {
+                document
+                    .CreateContext(client_id, 0, &owner, &mut context, &mut cookie)
+                    .unwrap();
+                document.Push(context.as_ref()).unwrap();
+            }
+            Self {
+                host,
+                store,
+                document,
+                context: context.unwrap(),
+            }
+        }
+
+        fn set_scopes(&self, scopes: &[InputScope]) {
+            *self.store.0.get().scopes.borrow_mut() = scopes.to_vec();
+        }
+
+        fn locks(&self) -> u32 {
+            self.store.0.get().locks.get()
+        }
+
+        fn would_take(&self, key: VIRTUAL_KEY) -> bool {
+            let keys: ITfKeyEventSink = self.host.service.to_interface();
+            let taken = unsafe { keys.OnTestKeyDown(&self.context, WPARAM(key.0.into()), LPARAM(0)) };
+            taken.unwrap().as_bool()
+        }
+
+        fn takes(&self, key: VIRTUAL_KEY) -> bool {
+            let keys: ITfKeyEventSink = self.host.service.to_interface();
+            let taken = unsafe { keys.OnKeyDown(&self.context, WPARAM(key.0.into()), LPARAM(0)) };
+            taken.unwrap().as_bool()
+        }
+    }
+
+    impl Drop for Field {
+        fn drop(&mut self) {
+            let _ = unsafe { self.document.Pop(TF_POPF_ALL) };
+        }
+    }
+
+    #[test]
+    fn a_password_field_gets_no_key_though_nothing_looked_at_it_before() {
+        let field = Field::new(&[IS_DEFAULT, IS_PASSWORD]);
+        assert!(!field.would_take(VK_KANJI));
+        assert!(!field.takes(VK_KANJI));
+        assert_eq!(field.host.service.mode(), InputMode::Direct);
+
+        let plain = Field::new(&[IS_DEFAULT]);
+        assert!(plain.would_take(VK_KANJI));
+        assert!(plain.takes(VK_KANJI));
+        assert_eq!(plain.host.service.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn a_scope_that_changes_under_the_focus_is_followed() {
+        let field = Field::new(&[]);
+        assert!(field.would_take(VK_KANJI));
+        field.set_scopes(&[IS_NUMERIC_PIN]);
+        assert!(!field.would_take(VK_KANJI));
+        assert!(!field.takes(VK_KANJI));
+        field.set_scopes(&[IS_DEFAULT]);
+        assert!(field.would_take(VK_KANJI));
+    }
+
+    #[test]
+    fn a_key_that_the_service_does_not_want_reads_nothing() {
+        let field = Field::new(&[IS_DEFAULT]);
+        assert!(!field.would_take(VK_A));
+        assert!(!field.takes(VK_A));
+        assert_eq!(field.locks(), 0);
+        assert!(field.would_take(VK_KANJI));
+        assert_eq!(field.locks(), 1);
+    }
+
+    #[test]
+    fn an_application_that_grants_no_lock_at_once_is_judged_by_what_was_found_before() {
+        let field = Field::new(&[IS_PASSWORD]);
+        field.store.0.get().refuses_synchronous_locks.set(true);
+        assert!(field.would_take(VK_KANJI));
+        field.host.service.request_inspection(Some(&field.context), false);
+        assert!(!field.would_take(VK_KANJI));
+        field.set_scopes(&[IS_DEFAULT]);
+        assert!(!field.would_take(VK_KANJI));
+        assert_eq!(field.locks(), 1);
     }
 }
