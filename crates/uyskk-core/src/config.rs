@@ -1,6 +1,10 @@
+mod keymap;
+mod romaji;
+
 use std::ops::Range;
 
-use crate::{keymap::Keymap, romaji::RomajiTable};
+pub use keymap::{Function, Keymap, ParseFunctionError};
+pub use romaji::RomajiTable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateList {

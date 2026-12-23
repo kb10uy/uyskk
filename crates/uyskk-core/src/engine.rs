@@ -1,11 +1,10 @@
 use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crate::{
-    config::Config,
+    config::{Config, Function},
     dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, Okuri},
     kana::{okuri_consonant, to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
     key::{Key, KeyEvent},
-    keymap::Function,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
