@@ -22,6 +22,9 @@ pub enum Function {
     PurgeCandidate,
     Paste,
     Abbrev,
+    Complete,
+    NextCompletion,
+    PreviousCompletion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +61,9 @@ impl FromStr for Function {
             "purge_candidate" => Self::PurgeCandidate,
             "paste" => Self::Paste,
             "abbrev" => Self::Abbrev,
+            "complete" => Self::Complete,
+            "next_completion" => Self::NextCompletion,
+            "previous_completion" => Self::PreviousCompletion,
             _ => return Err(ParseFunctionError(name.to_owned())),
         })
     }
@@ -116,6 +122,10 @@ impl Default for Keymap {
             (KeyEvent::new(Key::Char('X')), Function::PurgeCandidate),
             (KeyEvent::ctrl(Key::Char('v')), Function::Paste),
             (KeyEvent::new(Key::Char('/')), Function::Abbrev),
+            (KeyEvent::new(Key::Tab), Function::Complete),
+            (KeyEvent::new(Key::Char('.')), Function::NextCompletion),
+            (KeyEvent::new(Key::Char(',')), Function::PreviousCompletion),
+            (KeyEvent::shift(Key::Tab), Function::PreviousCompletion),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
@@ -141,6 +151,11 @@ mod tests {
         assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
         assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('v'))), Some(Function::Paste));
         assert_eq!(keymap.function(&KeyEvent::new(Key::Char('/'))), Some(Function::Abbrev));
+        assert_eq!(keymap.function(&KeyEvent::new(Key::Tab)), Some(Function::Complete));
+        assert_eq!(
+            keymap.function(&KeyEvent::shift(Key::Tab)),
+            Some(Function::PreviousCompletion)
+        );
         assert_eq!(
             keymap.function(&KeyEvent::new(Key::Space)),
             Some(Function::NextCandidate)
@@ -184,6 +199,7 @@ mod tests {
         assert_eq!("fullwidth_ascii_mode".parse(), Ok(Function::FullwidthAsciiMode));
         assert_eq!("paste".parse(), Ok(Function::Paste));
         assert_eq!("abbrev".parse(), Ok(Function::Abbrev));
+        assert_eq!("next_completion".parse(), Ok(Function::NextCompletion));
         let error = "Commit".parse::<Function>().unwrap_err();
         assert_eq!(error.to_string(), "unknown function: Commit");
     }

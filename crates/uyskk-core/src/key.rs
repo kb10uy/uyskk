@@ -52,6 +52,16 @@ impl KeyEvent {
         }
     }
 
+    pub fn shift(key: Key) -> Self {
+        Self {
+            key,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        }
+    }
+
     pub(crate) fn text(&self) -> Option<char> {
         match self.key {
             Key::Char(ch) if !self.modifiers.ctrl && !self.modifiers.alt => Some(ch),

@@ -90,12 +90,13 @@ Direct mode leaves everything else to the application, including shortcuts, so t
 ### Resolution order in kana modes
 
 1. If a page of the candidate list is shown and the key is a character that labels a row, it selects the candidate on that row. A label without a row on the page is ignored. On a page, `l` is a label and does not switch to direct mode.
-2. If an abbrev reading is being composed and the key is a character, it is text input. `q`, `l`, and uppercase letters are literal characters there.
-3. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
-4. If the key is bound to a function that applies in the current state, it is that function.
-5. If the key is a character, it is text input.
-6. Space is text input while composing.
-7. Otherwise the key is ignored while composing and passed through if not.
+2. If a reading is being completed and the key is bound to `Complete`, `NextCompletion`, or `PreviousCompletion`, it is that function. `.` and `,` move through the completions of an abbrev reading too.
+3. If an abbrev reading is being composed and the key is a character, it is text input. `q`, `l`, and uppercase letters are literal characters there.
+4. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
+5. If the key is bound to a function that applies in the current state, it is that function.
+6. If the key is a character, it is text input.
+7. Space is text input while composing.
+8. Otherwise the key is ignored while composing and passed through if not.
 
 Functions apply as follows.
 
@@ -115,6 +116,9 @@ Functions apply as follows.
 | `PurgeCandidate` | `X` | In ▼ |
 | `Paste` | `C-v` | While composing |
 | `Abbrev` | `/` | In the normal state and ▼ |
+| `Complete` | `TAB` | In ▽ without okurigana |
+| `NextCompletion` | `.` | While completing |
+| `PreviousCompletion` | `,`, `S-TAB` | While completing |
 | `NextRow` | `Down` | In ▼ |
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
@@ -152,6 +156,16 @@ Text input goes through the romaji converter and the result is committed. A conv
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch. So does `HiraganaMode` from another kana mode.
 - `Cancel` discards the reading.
 - `Backspace` removes the last romaji character, then the last okurigana character, then the last reading character. With nothing left it returns to normal.
+- `Complete` starts a completion of the reading.
+
+### Completion
+
+`Complete` flushes the pending romaji and asks the dictionary for the readings that complete the reading. With some, the first replaces the reading. Without any, or while the reading is empty, nothing changes. If the request fails the reading stays as it is.
+
+- The reading typed and its completions form a ring. `Complete` and `NextCompletion` move forward, and after the last completion the reading typed comes back. `PreviousCompletion` moves the other way.
+- Every other key ends the completion and is handled as in ▽, with the reading that is shown. `SPC` converts it, and kana typed joins it. `.` and `,` are text input again from then on.
+- An abbrev reading is completed by the readings that the dictionary holds for it, and stays literal.
+- The snapshot has no completion list. The preedit shows the reading.
 
 ### Abbrev
 
@@ -245,6 +259,10 @@ pub trait Dictionary {
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         Ok(())
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        Ok(Vec::new())
+    }
 }
 
 pub struct LookupKey<'a> {
@@ -262,8 +280,9 @@ pub struct Okuri<'a> {
 - The call is synchronous and returns owned candidates, so an implementation may forward the call to another process.
 - An empty list means the word is unknown. An error means the lookup failed. Dictionary registration starts only for the former.
 - `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
+- `complete` returns the readings without okurigana that are longer than the prefix and start with it, in the order to offer them. A dictionary that cannot complete returns none, which is the default. Among the dictionaries uySKK reads, only the personal dictionary completes.
 - The engine receives final candidates. Okurigana filtering, code evaluation, numeric conversion, and deduplication happen behind the trait.
-- `MemoryDictionary` is a small implementation for tests and tools. Its keys are in SKK style, the stem followed by the okurigana consonant.
+- `MemoryDictionary` is a small implementation for tests and tools. Its keys are in SKK style, the stem followed by the okurigana consonant. It completes from all of its keys without okurigana.
 
 ## Configuration data
 
@@ -315,11 +334,11 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |
-| Completion and narrowing | Sub-states of ▽, with a completion list in the snapshot |
+| Narrowing and a completion list | Sub-states of ▽, with a completion list in the snapshot |
 | Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
 | Reconversion | A command that carries text, as pasting does |
 | Prefixes and suffixes, numeric conversion | New functions and lookup key forms |

@@ -45,6 +45,7 @@ Learning and registration write to one personal dictionary, which has the highes
 
 - Committing a candidate from ▼ learns it. The candidate moves to the front of the entry for its key. With okurigana it also moves to the front of the block for the okurigana typed, as in `おくr /送/[り/送/]/`. Cancelling learns nothing.
 - Registering a word is learning a candidate that no dictionary has.
+- Completion offers the readings without okurigana that the personal dictionary holds, in code point order. The file does not keep the order in which readings were used, so the most recent reading does not come first as it does in DDSKK.
 - Deleting a candidate takes it out of the personal dictionary only. Hiding a word that another dictionary offers, as DDSKK does with `skk-ignore-dic-word`, is left for later.
 - Learning stores only the text of a candidate. Its annotation keeps coming from the other dictionaries when a lookup merges them, so it cannot go stale here.
 - The file is a UTF-8 SKK dictionary with the usual headers for entries with and without okurigana, so other SKK implementations can read it. A candidate that contains `/` or `;` is written as a `concat` string.
@@ -115,6 +116,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
 - A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
+- A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
 - A frontend older than the server may not know a function or a key that the server accepted. It logs that and keeps the configuration it has, the candidate list included.

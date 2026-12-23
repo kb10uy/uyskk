@@ -173,7 +173,7 @@ fn composes_readings() {
         (H, "N i k DEL", "▽に", "", H),
         (H, "N i l", "", "に", D),
         (H, "N i L", "", "に", F),
-        (H, "N i Left TAB C-c", "▽に", "", H),
+        (H, "N i Left Home C-c", "▽に", "", H),
     ]);
 }
 
@@ -623,6 +623,10 @@ impl Dictionary for Failing {
     fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<uyskk_core::Candidate>, DictionaryError> {
         Err(DictionaryError::new("unavailable"))
     }
+
+    fn complete(&self, _prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        Err(DictionaryError::new("unavailable"))
+    }
 }
 
 #[test]
@@ -1070,7 +1074,7 @@ fn commits_even_when_learning_fails() {
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(
         "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
-         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB Left Delete Y Henkan Muhenkan",
+         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB S-TAB Left Delete Y Henkan Muhenkan",
     )
     .unwrap();
     let mut engine = engine_with_mode_keys();
@@ -1292,4 +1296,90 @@ fn exposes_the_listed_page() {
     let candidates = snapshot.candidates.unwrap();
     assert_eq!(candidates.selected, 19);
     assert_eq!(candidates.page, Some(18..20));
+}
+
+fn completing_engine() -> Engine {
+    let mut dictionary = dictionary();
+    dictionary.insert("かんたん", &["簡単"]);
+    dictionary.insert("かんり", &["管理"]);
+    dictionary.insert("sks", &["SKS"]);
+    engine_with(Arc::new(dictionary))
+}
+
+#[test]
+fn completes_readings_in_a_ring() {
+    let mut engine = completing_engine();
+    let steps = [
+        ("K a n", "▽かn"),
+        ("TAB", "▽かんじ"),
+        ("TAB", "▽かんたん"),
+        (".", "▽かんり"),
+        ("TAB", "▽かん"),
+        ("TAB", "▽かんじ"),
+        (",", "▽かん"),
+        ("S-TAB", "▽かんり"),
+        ("SPC", "▼管理"),
+    ];
+    for (keys, expected) in steps {
+        assert_eq!(feed(&mut engine, keys), "", "{keys}");
+        assert_eq!(preedit(&engine), expected, "{keys}");
+    }
+}
+
+#[test]
+fn ends_a_completion_at_any_other_key() {
+    let rows: &[(InputMode, &str, &str, &str)] = &[
+        (H, "K a n TAB RET", "", "かんじ"),
+        (H, "K a n TAB a", "▽かんじあ", ""),
+        (H, "K a n TAB a .", "▽かんじあ。", ""),
+        (H, "K a n TAB a TAB", "▽かんじあ", ""),
+        (H, "K a n TAB DEL .", "▽かん。", ""),
+        (H, "K a n TAB R u", "[登録:かんじ*る]", ""),
+        (H, "K a n TAB C-g", "", ""),
+        (H, "K a n TAB q", "", "カンジ"),
+        (H, "K a n TAB , a", "▽かんあ", ""),
+        (K, "K a n TAB", "▽カンジ", ""),
+        (H, "/ s k TAB", "▽skk", ""),
+        (H, "/ s k TAB .", "▽sks", ""),
+        (H, "/ s k TAB . .", "▽sk", ""),
+        (H, "/ s k TAB a .", "▽skka.", ""),
+        (H, "/ s k .", "▽sk.", ""),
+        (H, "M a TAB", "▽ま", ""),
+        (H, "M a .", "▽ま。", ""),
+        (H, "M a ,", "▽ま、", ""),
+        (H, "K a n J TAB", "▽かん*j", ""),
+        (H, "K a n j i SPC TAB", "▼漢字", ""),
+        (H, "TAB .", "", "。"),
+        (H, "H o g e SPC K a n TAB RET", "[登録:ほげ]かんじ", ""),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = completing_engine();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[test]
+fn completes_only_while_composing_a_reading() {
+    let engine = completing_engine();
+    assert_eq!(consumes(&engine, "TAB S-TAB"), [false, false]);
+    assert_eq!(consumes(&engine, ". ,"), [true, true]);
+    let mut engine = completing_engine();
+    feed(&mut engine, "K a n");
+    assert_eq!(consumes(&engine, "TAB S-TAB"), [true, true]);
+}
+
+#[test]
+fn reports_completion_errors() {
+    let mut engine = engine_with(Arc::new(Failing));
+    feed(&mut engine, "K a n");
+    let result = engine.process_key(&"TAB".parse().unwrap());
+    assert_eq!(result.error, Some(DictionaryError::new("unavailable")));
+    assert_eq!(preedit(&engine), "▽かん");
+    assert_eq!(feed(&mut engine, ". RET"), "かん。");
 }

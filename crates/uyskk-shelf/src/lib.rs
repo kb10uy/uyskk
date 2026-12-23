@@ -141,6 +141,10 @@ impl Dictionary for Shelf {
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         self.dictionaries().forget(key, candidate)
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        self.dictionaries().complete(prefix)
+    }
 }
 
 #[cfg(test)]

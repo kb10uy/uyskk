@@ -120,6 +120,10 @@ impl Dictionary for PersonalDictionary {
         state.changed = true;
         Ok(())
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        Ok(self.state().dictionary.completions(prefix))
+    }
 }
 
 #[cfg(test)]

@@ -227,7 +227,7 @@ impl Client {
                 format!("the server speaks protocol version {version}, not {VERSION}"),
             )),
             Response::Error(message) => Err(io::Error::other(message)),
-            Response::Candidates(_) | Response::Done | Response::Settings(_) => {
+            Response::Candidates(_) | Response::Done | Response::Settings(_) | Response::Readings(_) => {
                 Err(io::Error::new(ErrorKind::InvalidData, "unexpected response"))
             }
         }

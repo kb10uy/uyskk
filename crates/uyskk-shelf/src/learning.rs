@@ -51,6 +51,10 @@ impl Dictionary for Loading {
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         self.0.wait().forget(key, candidate)
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        self.0.wait().complete(prefix)
+    }
 }
 
 /// The personal dictionary, saved once it has been left alone for a while.
@@ -121,6 +125,10 @@ impl Dictionary for Learner {
         let _ = self.changes.send(());
         Ok(())
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        self.dictionary.complete(prefix)
+    }
 }
 
 /// Stands in for a personal dictionary that could not be read.
@@ -144,6 +152,10 @@ pub struct Refusing(pub String);
 
 impl Dictionary for Refusing {
     fn lookup(&self, _key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        Err(DictionaryError::new(self.0.clone()))
+    }
+
+    fn complete(&self, _prefix: &str) -> Result<Vec<String>, DictionaryError> {
         Err(DictionaryError::new(self.0.clone()))
     }
 

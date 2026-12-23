@@ -6,7 +6,7 @@ use std::{
 
 use uyskk_core::{Candidate, CandidateList, Config, Function, KeyEvent, Keymap, LookupKey, Okuri, RomajiTable};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
@@ -15,9 +15,11 @@ const LEARN: u8 = 3;
 const FORGET: u8 = 4;
 const SETTINGS: u8 = 5;
 const RELOAD: u8 = 6;
+const COMPLETE: u8 = 7;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
+const READINGS: u8 = 6;
 const FIRST_WITH_KEYMAP: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +130,7 @@ pub enum Request {
     Forget { key: Lookup, text: String },
     Settings,
     Reload,
+    Complete { prefix: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +140,7 @@ pub enum Response {
     Error(String),
     Done,
     Settings(FrontendSettings),
+    Readings(Vec<String>),
 }
 
 fn invalid(reason: impl Into<Box<dyn Error + Send + Sync>>) -> io::Error {
@@ -269,6 +273,10 @@ impl Request {
             }
             Self::Settings => body.push(SETTINGS),
             Self::Reload => body.push(RELOAD),
+            Self::Complete { prefix } => {
+                body.push(COMPLETE);
+                put_text(&mut body, prefix);
+            }
         }
         body
     }
@@ -288,6 +296,7 @@ impl Request {
             },
             SETTINGS => Self::Settings,
             RELOAD => Self::Reload,
+            COMPLETE => Self::Complete { prefix: fields.text()? },
             _ => return Err(invalid("unknown request")),
         };
         fields.finish(request)
@@ -315,6 +324,10 @@ impl Response {
                 put_text(&mut body, message);
             }
             Self::Done => body.push(DONE),
+            Self::Readings(readings) => {
+                body.push(READINGS);
+                put_list(&mut body, readings, |body, reading| put_text(body, reading));
+            }
             Self::Settings(settings) => {
                 body.push(SETTINGS);
                 put_u32(&mut body, settings.inline);
@@ -359,6 +372,7 @@ impl Response {
             }
             ERROR => Self::Error(fields.text()?),
             DONE => Self::Done,
+            READINGS => Self::Readings(fields.list(Fields::text)?),
             SETTINGS => Self::Settings(FrontendSettings {
                 inline: fields.u32()?,
                 page_size: fields.u32()?,
@@ -483,6 +497,9 @@ mod tests {
             },
             Request::Settings,
             Request::Reload,
+            Request::Complete {
+                prefix: "かん".to_owned(),
+            },
         ];
         for request in requests {
             assert_eq!(Request::decode(&request.encode()).unwrap(), request);
@@ -503,6 +520,8 @@ mod tests {
             Response::Done,
             Response::Settings(customized()),
             Response::Settings(plain()),
+            Response::Readings(Vec::new()),
+            Response::Readings(vec!["かんじ".to_owned(), "かんたん".to_owned()]),
         ];
         for response in responses {
             assert_eq!(Response::decode(&response.encode(VERSION)).unwrap(), response);

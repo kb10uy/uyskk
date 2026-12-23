@@ -74,6 +74,18 @@ impl SkkDictionary {
             self.entries.remove(&name);
         }
     }
+
+    /// Readings without okurigana that are longer than the prefix and start with it, in code point order.
+    pub fn completions(&self, prefix: &str) -> Vec<String> {
+        let mut readings: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|key| key.len() > prefix.len() && key.starts_with(prefix) && !has_okurigana(key))
+            .cloned()
+            .collect();
+        readings.sort_unstable();
+        readings
+    }
 }
 
 fn name(key: &LookupKey<'_>) -> String {
@@ -171,6 +183,18 @@ impl Dictionary for DictionaryStack {
         self.dictionaries
             .iter()
             .try_for_each(|dictionary| dictionary.forget(key, candidate))
+    }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        let mut readings: Vec<String> = Vec::new();
+        for dictionary in self.dictionaries.iter().rev() {
+            for reading in dictionary.complete(prefix)? {
+                if !readings.contains(&reading) {
+                    readings.push(reading);
+                }
+            }
+        }
+        Ok(readings)
     }
 }
 
@@ -345,6 +369,24 @@ mod tests {
         stack.learn(&key("かんじ", None), &Candidate::new("幹事")).unwrap();
         assert_eq!(texts(&stack, &key("かんじ", None)), ["幹事", "漢字", "感じ"]);
         assert_eq!(texts(&personal, &key("かんじ", None)), ["幹事"]);
+    }
+
+    #[test]
+    fn only_the_personal_dictionary_completes_readings() {
+        let personal = Arc::new(PersonalDictionary::default());
+        let mut stack = DictionaryStack::default();
+        stack.push(SkkDictionary::parse(
+            "かんじ /漢字/\nかんたん /簡単/\n",
+            |_, e| panic!("{e}"),
+        ));
+        stack.push(Arc::clone(&personal));
+        for stem in ["かんり", "かん", "かんい"] {
+            stack.learn(&key(stem, None), &Candidate::new("x")).unwrap();
+        }
+        stack
+            .learn(&key("かん", Some(('j', "じ"))), &Candidate::new("感"))
+            .unwrap();
+        assert_eq!(stack.complete("かん").unwrap(), ["かんい", "かんり"]);
     }
 
     #[test]

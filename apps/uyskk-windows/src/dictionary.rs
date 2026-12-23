@@ -179,6 +179,16 @@ impl Dictionary for ServerDictionary {
             text: candidate.text.clone(),
         })
     }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        let request = Request::Complete {
+            prefix: prefix.to_owned(),
+        };
+        match self.exchange(&request)? {
+            Response::Readings(readings) => Ok(readings),
+            _ => Err(self.unexpected()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +231,7 @@ mod tests {
             Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
             Request::Settings => Response::Settings(settings()),
             Request::Reload => respond("reload"),
+            Request::Complete { prefix } => respond(&format!("complete {prefix}")),
         };
         write_frame(stream, &response.encode(VERSION))
     }
@@ -289,6 +300,22 @@ mod tests {
         );
         assert_eq!(
             dictionary.learn(&key, &Candidate::new("幹事")),
+            Err(DictionaryError::new("dictionary server: unexpected response"))
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn asks_the_server_to_complete_a_reading() {
+        let name = unique_name();
+        let server = serve(&name, &[2], |request| match request {
+            "complete かん" => Response::Readings(vec!["かんじ".to_owned()]),
+            _ => Response::Done,
+        });
+        let dictionary = ServerDictionary::named(Ok(name));
+        assert_eq!(dictionary.complete("かん"), Ok(vec!["かんじ".to_owned()]));
+        assert_eq!(
+            dictionary.complete("に"),
             Err(DictionaryError::new("dictionary server: unexpected response"))
         );
         server.join().unwrap();

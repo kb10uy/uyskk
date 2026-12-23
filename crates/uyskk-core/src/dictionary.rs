@@ -58,6 +58,10 @@ pub trait Dictionary {
     fn forget(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
         Ok(())
     }
+
+    fn complete(&self, _prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        Ok(Vec::new())
+    }
 }
 
 impl<T: Dictionary + ?Sized> Dictionary for Arc<T> {
@@ -71,6 +75,10 @@ impl<T: Dictionary + ?Sized> Dictionary for Arc<T> {
 
     fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
         (**self).forget(key, candidate)
+    }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        (**self).complete(prefix)
     }
 }
 
@@ -95,6 +103,21 @@ impl Dictionary for MemoryDictionary {
         let mut entry = key.stem.to_owned();
         entry.extend(key.okuri.map(|okuri| okuri.consonant));
         Ok(self.entries.get(&entry).cloned().unwrap_or_default())
+    }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        let mut readings: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|key| key.len() > prefix.len() && key.starts_with(prefix))
+            .filter(|key| {
+                key.starts_with(|first: char| first.is_ascii())
+                    || !key.ends_with(|last: char| last.is_ascii_lowercase())
+            })
+            .cloned()
+            .collect();
+        readings.sort_unstable();
+        Ok(readings)
     }
 }
 
@@ -121,5 +144,16 @@ mod tests {
         assert_eq!(texts(&dictionary, "おく", Some(okuri)), ["送"]);
         assert!(texts(&dictionary, "おく", None).is_empty());
         assert!(texts(&dictionary, "みとうろく", None).is_empty());
+    }
+
+    #[test]
+    fn completes_readings_without_okurigana_in_order() {
+        let mut dictionary = MemoryDictionary::new();
+        for key in ["かんじ", "かな", "か", "かいr", "kanji", "かんじる"] {
+            dictionary.insert(key, &["x"]);
+        }
+        assert_eq!(dictionary.complete("か").unwrap(), ["かな", "かんじ", "かんじる"]);
+        assert_eq!(dictionary.complete("ka").unwrap(), ["kanji"]);
+        assert!(dictionary.complete("かんじる").unwrap().is_empty());
     }
 }

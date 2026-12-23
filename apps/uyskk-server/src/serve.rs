@@ -43,6 +43,10 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
             Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
             Request::Settings => Response::Settings(service.settings()),
             Request::Reload => done(service.reload()),
+            Request::Complete { prefix } => match dictionary.complete(&prefix) {
+                Ok(readings) => Response::Readings(readings),
+                Err(error) => Response::Error(error.to_string()),
+            },
         };
         write_frame(&mut writer, &response.encode(spoken))?;
     }
@@ -74,6 +78,10 @@ mod tests {
 
         fn learn(&self, _key: &LookupKey<'_>, _candidate: &Candidate) -> Result<(), DictionaryError> {
             Err(DictionaryError::new("read-only"))
+        }
+
+        fn complete(&self, _prefix: &str) -> Result<Vec<String>, DictionaryError> {
+            Err(DictionaryError::new("out of order"))
         }
     }
 
@@ -199,6 +207,24 @@ mod tests {
         ];
         assert_eq!(responses, expected);
         assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn completes_readings() {
+        let mut dictionary = MemoryDictionary::new();
+        dictionary.insert("かんじ", &["漢字"]);
+        dictionary.insert("かんたん", &["簡単"]);
+        let complete = |prefix: &str| Request::Complete {
+            prefix: prefix.to_owned(),
+        };
+        let (responses, _) = answers(&[complete("かん"), complete("に")], &dictionary);
+        let readings = vec!["かんじ".to_owned(), "かんたん".to_owned()];
+        assert_eq!(
+            responses,
+            [Response::Readings(readings), Response::Readings(Vec::new())]
+        );
+        let (responses, _) = answers(&[complete("かん")], &Failing);
+        assert_eq!(responses, [Response::Error("out of order".to_owned())]);
     }
 
     #[test]

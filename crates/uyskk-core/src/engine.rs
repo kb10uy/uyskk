@@ -192,6 +192,11 @@ impl Selecting {
     }
 }
 
+struct Completion {
+    readings: Vec<String>,
+    index: usize,
+}
+
 enum State {
     Normal,
     Composing(Composing),
@@ -239,6 +244,14 @@ pub struct Engine {
     state: State,
     pending: String,
     registrations: Vec<Registration>,
+    completion: Option<Completion>,
+}
+
+fn completes(function: Function) -> bool {
+    matches!(
+        function,
+        Function::Complete | Function::NextCompletion | Function::PreviousCompletion
+    )
 }
 
 impl Engine {
@@ -250,6 +263,7 @@ impl Engine {
             state: State::Normal,
             pending: String::new(),
             registrations: Vec::new(),
+            completion: None,
         }
     }
 
@@ -260,7 +274,13 @@ impl Engine {
     pub fn process_key(&mut self, key: &KeyEvent) -> ProcessResult {
         let mut result = ProcessResult::default();
         let depth = self.registrations.len();
-        match self.dispatch(key) {
+        let dispatch = self.dispatch(key);
+        if !matches!(dispatch, Dispatch::PassThrough)
+            && !matches!(dispatch, Dispatch::Run(Command::Function(function)) if completes(function))
+        {
+            self.completion = None;
+        }
+        match dispatch {
             Dispatch::PassThrough => {}
             Dispatch::Ignore => result.consumed = true,
             Dispatch::Run(command) => {
@@ -290,6 +310,7 @@ impl Engine {
         if !result.consumed || text.is_empty() {
             return result;
         }
+        self.completion = None;
         match &mut self.state {
             State::Composing(composing) if composing.okuri.is_none() => {
                 composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
@@ -403,6 +424,7 @@ impl Engine {
         self.state = State::Normal;
         self.pending.clear();
         self.registrations.clear();
+        self.completion = None;
     }
 
     fn candidates<'a>(&'a self, selecting: &'a Selecting) -> Candidates<'a> {
@@ -467,6 +489,12 @@ impl Engine {
                 _ => Dispatch::Ignore,
             };
         }
+        if let Some(function) = function
+            && completes(function)
+            && self.completion.is_some()
+        {
+            return Dispatch::Run(Command::Function(function));
+        }
         if self.is_abbrev()
             && let (Key::Char(_), Some(ch)) = (key.key, text)
         {
@@ -518,6 +546,8 @@ impl Engine {
                 matches!(self.state, State::Selecting(_))
             }
             Function::Abbrev => !matches!(self.state, State::Composing(_)),
+            Function::Complete => matches!(&self.state, State::Composing(composing) if composing.okuri.is_none()),
+            Function::NextCompletion | Function::PreviousCompletion => self.completion.is_some(),
         }
     }
 
@@ -595,6 +625,8 @@ impl Engine {
                 }
             }
             Function::Paste => {}
+            Function::Complete | Function::NextCompletion => self.complete(true, result),
+            Function::PreviousCompletion => self.complete(false, result),
             Function::Abbrev => {
                 self.commit(self.mode, result);
                 self.state = State::Composing(Composing {
@@ -765,6 +797,43 @@ impl Engine {
                 self.register(Origin::Exhausted(selecting));
             }
         }
+    }
+
+    fn complete(&mut self, forward: bool, result: &mut ProcessResult) {
+        let State::Composing(composing) = &mut self.state else {
+            return;
+        };
+        let mut completion = match self.completion.take() {
+            Some(completion) => completion,
+            None => {
+                composing.reading.push_str(&self.config.romaji.flush(&mut self.pending));
+                if composing.reading.is_empty() {
+                    return;
+                }
+                match self.dictionary.complete(&composing.reading) {
+                    Ok(readings) if readings.is_empty() => return,
+                    Ok(readings) => Completion {
+                        readings: [mem::take(&mut composing.reading)]
+                            .into_iter()
+                            .chain(readings)
+                            .collect(),
+                        index: 0,
+                    },
+                    Err(error) => {
+                        result.error = Some(error);
+                        return;
+                    }
+                }
+            }
+        };
+        let count = completion.readings.len();
+        completion.index = if forward {
+            (completion.index + 1) % count
+        } else {
+            (completion.index + count - 1) % count
+        };
+        composing.reading.clone_from(&completion.readings[completion.index]);
+        self.completion = Some(completion);
     }
 
     fn register(&mut self, origin: Origin) {
