@@ -137,7 +137,7 @@ impl TextService_Impl {
 
     fn shows_chip_on_focus(&self) -> bool {
         let state = self.state.get();
-        let _ = state.dictionary.refresh();
+        state.dictionary.refresh_on_focus();
         if let Ok(mut engine) = state.engine.try_borrow_mut() {
             self.adopt_settings(&mut engine);
         }

@@ -5,7 +5,9 @@ use uyskk_windows::dictionary::ServerDictionary;
 
 fn main() {
     let dictionary = ServerDictionary::new();
-    dictionary.refresh();
+    if let Err(error) = dictionary.refresh() {
+        eprintln!("{error}");
+    }
     println!("settings: {:?}", dictionary.take_settings());
     for stem in env::args().skip(1) {
         match dictionary.lookup(&LookupKey {

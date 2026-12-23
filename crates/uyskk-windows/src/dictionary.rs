@@ -1,7 +1,7 @@
 use std::{
     io::{self, ErrorKind},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
@@ -10,6 +10,7 @@ use uyskk_protocol::{
     pipe::{self, Client},
 };
 
+const FOCUS_TIMEOUT: Duration = Duration::from_millis(50);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -17,6 +18,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 struct Link {
     client: Option<Client>,
     settings: Option<FrontendSettings>,
+    last_focus: Option<Instant>,
 }
 
 pub struct ServerDictionary {
@@ -36,11 +38,26 @@ impl ServerDictionary {
         }
     }
 
+    pub fn refresh_on_focus(&self) {
+        let mut link = self.link();
+        if link.last_focus.is_some_and(|at| at.elapsed() < FOCUS_TIMEOUT) {
+            return;
+        }
+        link.last_focus = Some(Instant::now());
+        drop(link);
+        let _ = self.refresh_with_timeout(FOCUS_TIMEOUT);
+    }
+
     pub fn refresh(&self) -> Result<(), DictionaryError> {
+        self.refresh_with_timeout(REQUEST_TIMEOUT)
+    }
+
+    fn refresh_with_timeout(&self, timeout: Duration) -> Result<(), DictionaryError> {
+        let deadline = Instant::now() + timeout;
         let name = self.name.as_ref().map_err(Clone::clone)?;
         let mut link = self.link();
         if let Some(existing) = &mut link.client {
-            match existing.request(&Request::Settings, REQUEST_TIMEOUT) {
+            match existing.request(&Request::Settings, timeout) {
                 Ok(Response::Settings(settings)) => {
                     link.settings = Some(settings);
                     return Ok(());
@@ -58,7 +75,7 @@ impl ServerDictionary {
                 }
             }
         }
-        client(name, &mut link).map(|_| ()).map_err(failure)
+        client(name, &mut link, deadline).map(|_| ()).map_err(failure)
     }
 
     pub fn reload(&self) -> Result<(), DictionaryError> {
@@ -85,10 +102,13 @@ fn failure(error: io::Error) -> DictionaryError {
     DictionaryError::new(format!("dictionary server: {error}"))
 }
 
-fn client<'a>(name: &str, link: &'a mut Link) -> io::Result<&'a mut Client> {
+fn client<'a>(name: &str, link: &'a mut Link, deadline: Instant) -> io::Result<&'a mut Client> {
     if link.client.is_none() {
-        let mut client = Client::connect(name, CONNECT_TIMEOUT)?;
-        match client.request(&Request::Settings, REQUEST_TIMEOUT)? {
+        let mut client = Client::connect(
+            name,
+            CONNECT_TIMEOUT.min(deadline.saturating_duration_since(Instant::now())),
+        )?;
+        match client.request(&Request::Settings, deadline.saturating_duration_since(Instant::now()))? {
             Response::Settings(settings) => link.settings = Some(settings),
             _ => return Err(io::Error::new(ErrorKind::InvalidData, "unexpected response")),
         }
@@ -98,7 +118,7 @@ fn client<'a>(name: &str, link: &'a mut Link) -> io::Result<&'a mut Client> {
 }
 
 fn ask(name: &str, link: &mut Link, request: &Request) -> io::Result<Response> {
-    client(name, link)?.request(request, REQUEST_TIMEOUT)
+    client(name, link, Instant::now() + CONNECT_TIMEOUT + REQUEST_TIMEOUT)?.request(request, REQUEST_TIMEOUT)
 }
 
 impl ServerDictionary {
@@ -267,6 +287,21 @@ mod tests {
             dictionary.learn(&key, &Candidate::new("幹事")),
             Err(DictionaryError::new("dictionary server: unexpected response"))
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn coalesces_focus_notifications_but_always_reloads_explicitly() {
+        let name = unique_name();
+        let server = serve(&name, &[2], |_| Response::Done);
+        let dictionary = ServerDictionary::named(Ok(name));
+        dictionary.refresh().unwrap();
+        dictionary.take_settings();
+        dictionary.link().last_focus = Some(Instant::now());
+        dictionary.refresh_on_focus();
+        assert!(dictionary.take_settings().is_none());
+        dictionary.reload().unwrap();
+        assert_eq!(dictionary.take_settings(), Some(settings()));
         server.join().unwrap();
     }
 
