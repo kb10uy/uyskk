@@ -13,6 +13,7 @@ mod identity;
 mod indicator;
 mod key;
 pub mod mode;
+pub mod notice;
 pub mod placement;
 mod popup;
 mod register;

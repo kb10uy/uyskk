@@ -118,11 +118,17 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 
 - Connecting waits 200 milliseconds at most, and a request with its answer one second. The client uses overlapped I/O and cancels what is late.
 - On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
-- For now a failure is only logged. A notice to the user comes later.
+- The frontend shows the error of a failed request in a notice beside the caret.
 
 The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
 
-The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` next and then accepts connections while the dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long. The server reports a malformed `config.toml` and unreadable dictionaries on standard error and serves what it could load. A malformed `config.toml` counts as an empty one. The server reads the configuration only when it starts.
+The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` next and then accepts connections while the dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long. The server reads the configuration only when it starts.
+
+What goes wrong in the server is written to a log file, `server.log` in `%LOCALAPPDATA%\uySKK\` on Windows and in `$XDG_CACHE_HOME/uySKK/` elsewhere, and to standard error. A development build writes `server-dev.log`. Each start keeps the log of the start before it as `server.old.log` and begins a new one. Lines have no time, so the file times are all there is.
+
+- A dictionary that cannot be read is left out, and so is a line that cannot be parsed. Both are only logged.
+- A personal dictionary that cannot be read refuses to learn, and the frontend shows that at every commit that would have learned.
+- A malformed `config.toml` makes the server refuse every lookup and learning request with the parse error, which the frontend shows. Serving without dictionaries would offer a registration for every word, and learning would go to the default file whatever the configuration meant to name. The settings of the frontend are the defaults then.
 
 A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to, and a restarted server brings new ones with the next connection. The text service connects when it is activated and when a context or the thread gains focus, if it is not connected, and otherwise with the first lookup. Until the settings arrive it uses the defaults. It applies them to the engine between keys, without resetting it.
 
@@ -152,7 +158,7 @@ Every COM method catches panics, because unwinding out of one aborts the applica
 - The files go to `uySKK` under the program files folder. The registration is for the machine, so the files do not belong in the folder of one user, and sandboxed applications can already read there.
 - A DLL in place is renamed before the new one is copied, as in development. A server in place is stopped, since a DLL of a newer protocol version gives up on an older server. What it learned in its last two seconds can be lost.
 - The server is named in the `Run` key of the machine, so every user gets one at logon. The unelevated part of the script starts it for the user who installs, since one started from the elevated part would run elevated.
-- A release server has no console. What it reports on standard error is lost unless it is started with that redirected.
+- A release server has no console, so the log file is where its reports are found.
 - With `-Uninstall` the script unregisters the DLL, removes the `Run` entry, stops the server, and deletes the files, leaving those that running applications still hold. It does not touch the configuration or the personal dictionary.
 
 A 32-bit DLL is left for later.
@@ -226,6 +232,8 @@ The mode chip appears beside the caret.
 - It appears on every mode change. It also appears when a context or the thread gains focus, unless `config.toml` turns that off.
 - It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session. The chip is not shown when the application does not report it.
 - It is not animated and passes mouse input through to the application.
+
+A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. It takes the place of the chip, and disappears after five seconds or on the next key. It is not shown when the application does not report the caret position. Errors are shown as the server or the OS words them.
 
 The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
 

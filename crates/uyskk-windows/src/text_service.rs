@@ -45,7 +45,9 @@ use crate::{
     drawing::Factories,
     guard,
     indicator::Indicator,
-    key, log, mode, scope, server,
+    key, log, mode,
+    notice::{self, Notice},
+    scope, server,
     thread_bound::ThreadBound,
 };
 
@@ -77,6 +79,7 @@ struct State {
     publishing: Cell<bool>,
     factories: OnceCell<Rc<Factories>>,
     chip: RefCell<Option<ModeChip>>,
+    notice: RefCell<Option<Notice>>,
 }
 
 enum Edit {
@@ -84,6 +87,7 @@ enum Edit {
         committed: Vec<u16>,
         preedit: Vec<u16>,
         page: Option<Page>,
+        notice: Option<String>,
     },
     Reposition,
     Inspect {
@@ -124,6 +128,7 @@ impl TextService {
                 publishing: Cell::new(false),
                 factories: OnceCell::new(),
                 chip: RefCell::new(None),
+                notice: RefCell::new(None),
             }),
         }
     }
@@ -195,6 +200,7 @@ impl TextService_Impl {
                 committed: Vec::new(),
                 preedit: Vec::new(),
                 page: None,
+                notice: None,
             };
             if let Err(error) = self.request(context, clear, TF_ES_READWRITE) {
                 log(&format!("clearing the preedit failed: {error}"));
@@ -264,6 +270,28 @@ impl TextService_Impl {
     fn hide_chip(&self) {
         if let Some(chip) = self.state.get().chip.borrow().as_ref() {
             chip.hide();
+        }
+    }
+
+    fn show_notice(&self, cookie: u32, context: &ITfContext, text: &str) -> Result<()> {
+        let state = self.state.get();
+        let Some(caret) = caret_extent(cookie, context) else {
+            return Ok(());
+        };
+        self.hide_chip();
+        if state.notice.borrow().is_none() {
+            let notice = Notice::new(self.factories()?)?;
+            *state.notice.borrow_mut() = Some(notice);
+        }
+        match state.notice.borrow().as_ref() {
+            Some(notice) => notice.show(text, caret),
+            None => Ok(()),
+        }
+    }
+
+    fn hide_notice(&self) {
+        if let Some(notice) = self.state.get().notice.borrow().as_ref() {
+            notice.hide();
         }
     }
 
@@ -536,6 +564,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.hide_candidates();
             state.candidates.borrow_mut().take();
             state.chip.borrow_mut().take();
+            state.notice.borrow_mut().take();
             state.concealed.borrow_mut().take();
             state.engine.borrow_mut().reset();
             state.composition.borrow_mut().take();
@@ -579,6 +608,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnTestKeyDown(&self, context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
             self.hide_chip();
+            self.hide_notice();
             if !self.accepts_keys(context.as_ref()) {
                 return Ok(false.into());
             }
@@ -596,6 +626,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, context: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         guard(|| {
             self.hide_chip();
+            self.hide_notice();
             if !self.accepts_keys(context.as_ref()) {
                 return Ok(false.into());
             }
@@ -620,6 +651,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 committed: result.committed.encode_utf16().collect(),
                 preedit: snapshot.preedit.to_string().encode_utf16().collect(),
                 page: snapshot.candidates.as_ref().and_then(Page::new),
+                notice: result.error.as_ref().map(|error| notice::text(&error.to_string())),
             };
             drop(engine);
             if !result.consumed {
@@ -703,6 +735,7 @@ impl ITfThreadFocusSink_Impl for TextService_Impl {
         guard(|| {
             self.hide_candidates();
             self.hide_chip();
+            self.hide_notice();
             Ok(())
         })
     }
@@ -753,7 +786,16 @@ impl ITfEditSession_Impl for Session_Impl {
                     committed,
                     preedit,
                     page,
-                } => self.service.update(cookie, context, committed, preedit, page.as_ref()),
+                    notice,
+                } => {
+                    let updated = self.service.update(cookie, context, committed, preedit, page.as_ref());
+                    if let Some(notice) = notice
+                        && let Err(error) = self.service.show_notice(cookie, context, notice)
+                    {
+                        log(&format!("showing a notice failed: {error}"));
+                    }
+                    updated
+                }
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
                 Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
             };
