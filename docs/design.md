@@ -311,6 +311,8 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - Fcitx asks its addons to save when it exits. The addon saves the personal dictionary then, without the usual delay.
 - Warnings and dictionary errors go to standard error.
 
+`apps/uyskk-fcitx5/scripts/deploy.sh` builds the debug addon, stages it in `target/fcitx5-dev/`, and registers it for the user as `uyskk-dev`, so that it can be installed beside a release build. Fcitx picks it up when it restarts. With `--remove` the script removes the registration.
+
 The test of the crate runs Fcitx inside the test process, with the addon and an input context that records what it receives.
 
 The candidate list, the input mode display, pasting, error notices, reloading the configuration, and an installer are not there yet.
