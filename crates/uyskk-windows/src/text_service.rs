@@ -77,13 +77,19 @@ struct Listing {
     id: u32,
 }
 
+#[derive(Default)]
+struct Input {
+    context: Option<ITfContext>,
+    composition: RefCell<Option<ITfComposition>>,
+}
+
 struct State {
     activation: RefCell<Option<Activation>>,
     engine: RefCell<Engine>,
     dictionary: Arc<ServerDictionary>,
     chip_on_focus: Cell<bool>,
     allowed_context: RefCell<Option<ITfContext>>,
-    composition: RefCell<Option<ITfComposition>>,
+    input: RefCell<Rc<Input>>,
     candidates: RefCell<Option<CandidateWindow>>,
     listing: RefCell<Option<Listing>>,
     layout_watch: RefCell<Option<LayoutWatch>>,
@@ -100,6 +106,7 @@ enum Edit {
         page: Option<Page>,
         notice: Option<String>,
     },
+    Clear,
     Reposition,
     Present,
     Inspect {
@@ -135,7 +142,7 @@ impl TextService {
                 dictionary,
                 chip_on_focus: Cell::new(true),
                 allowed_context: RefCell::new(None),
-                composition: RefCell::new(None),
+                input: RefCell::default(),
                 candidates: RefCell::new(None),
                 listing: RefCell::new(None),
                 layout_watch: RefCell::new(None),
@@ -220,18 +227,12 @@ impl TextService_Impl {
         }
         state.engine.borrow_mut().set_mode(mode);
         let context = context.cloned().or_else(|| self.focused_context());
-        if let Some(context) = &context
-            && state.composition.borrow().is_some()
+        let input = state.input.borrow().clone();
+        if let Some(owner) = &input.context
+            && input.composition.borrow().is_some()
+            && let Err(error) = self.request(owner, Edit::Clear, TF_ES_READWRITE)
         {
-            let clear = Edit::Update {
-                committed: Vec::new(),
-                preedit: Vec::new(),
-                page: None,
-                notice: None,
-            };
-            if let Err(error) = self.request(context, clear, TF_ES_READWRITE) {
-                log(&format!("clearing the preedit failed: {error}"));
-            }
+            log(&format!("clearing the preedit failed: {error}"));
         }
         self.mode_changed(context.as_ref());
     }
@@ -267,9 +268,33 @@ impl TextService_Impl {
             || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key))
     }
 
+    fn follow_context(&self, context: Option<&ITfContext>) {
+        let state = self.state.get();
+        let old = state.input.borrow().clone();
+        match (old.context.as_ref(), context) {
+            (Some(left), Some(right)) if same(left, right) => return,
+            (None, None) => return,
+            _ => {}
+        }
+        state.allowed_context.borrow_mut().take();
+        state.engine.borrow_mut().reset();
+        self.hide_candidates();
+        self.hide_notice();
+        *state.input.borrow_mut() = Rc::new(Input {
+            context: context.cloned(),
+            ..Input::default()
+        });
+        if let Some(owner) = &old.context
+            && old.composition.borrow().is_some()
+            && let Err(error) = self.request_for(owner, Edit::Clear, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, old.clone())
+        {
+            log(&format!("ending the previous composition failed: {error}"));
+        }
+    }
+
     fn takes_keys(&self, context: Option<&ITfContext>) -> bool {
         if let Some(context) = context
-            && self.state.get().composition.borrow().is_none()
+            && self.state.get().input.borrow().composition.borrow().is_none()
         {
             let _ = self.request_as(context, Edit::Inspect { chip: false }, TF_ES_SYNC | TF_ES_READ);
         }
@@ -280,6 +305,7 @@ impl TextService_Impl {
         let Some(context) = context.cloned().or_else(|| self.focused_context()) else {
             return;
         };
+        self.follow_context(Some(&context));
         if let Err(error) = self.request(&context, Edit::Inspect { chip }, TF_ES_READ) {
             log(&format!("inspecting the context failed: {error}"));
         }
@@ -377,9 +403,21 @@ impl TextService_Impl {
     }
 
     fn request_as(&self, context: &ITfContext, edit: Edit, flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
+        let input = self.state.get().input.borrow().clone();
+        self.request_for(context, edit, flags, input)
+    }
+
+    fn request_for(
+        &self,
+        context: &ITfContext,
+        edit: Edit,
+        flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS,
+        input: Rc<Input>,
+    ) -> Result<()> {
         let client_id = self.activation(|activation| activation.client_id)?;
         let session: ITfEditSession = Session {
             service: self.to_object(),
+            input: ThreadBound::new(input),
             context: ThreadBound::new(context.clone()),
             edit,
         }
@@ -391,17 +429,24 @@ impl TextService_Impl {
         &self,
         cookie: u32,
         context: &ITfContext,
+        input: &Rc<Input>,
         committed: &[u16],
         preedit: &[u16],
         page: Option<&Page>,
     ) -> Result<()> {
         let state = self.state.get();
         let input_attribute = self.activation(|activation| activation.input_attribute)?;
-        let existing = state.composition.borrow().clone();
+        let current = Rc::ptr_eq(input, &state.input.borrow());
+        let preedit = if current { preedit } else { &[] };
+        let existing = input.composition.borrow().clone();
         let composition = match existing {
             Some(composition) => composition,
             None if committed.is_empty() && preedit.is_empty() => return Ok(()),
-            None => self.start_composition(cookie, context)?,
+            None => {
+                let composition = self.start_composition(cookie, context)?;
+                *input.composition.borrow_mut() = Some(composition.clone());
+                composition
+            }
         };
         unsafe {
             let range = composition.GetRange()?;
@@ -421,9 +466,12 @@ impl TextService_Impl {
             range.Collapse(cookie, TF_ANCHOR_END)?;
             select(context, cookie, range)?;
             if preedit.is_empty() {
-                state.composition.borrow_mut().take();
+                input.composition.borrow_mut().take();
                 composition.EndComposition(cookie)?;
             }
+        }
+        if !current {
+            return Ok(());
         }
         match page {
             Some(page) if !preedit.is_empty() => {
@@ -446,7 +494,6 @@ impl TextService_Impl {
                 .cast::<ITfContextComposition>()?
                 .StartComposition(cookie, &range, &sink)?
         };
-        *self.state.get().composition.borrow_mut() = Some(composition.clone());
         Ok(composition)
     }
 
@@ -512,7 +559,8 @@ impl TextService_Impl {
         if !shown {
             return self.conceal_candidates();
         }
-        if let Some(context) = self.focused_context()
+        let owner = self.state.get().input.borrow().context.clone();
+        if let Some(context) = owner
             && let Err(error) = self.request(&context, Edit::Present, TF_ES_READ)
         {
             log(&format!("showing the candidate list again failed: {error}"));
@@ -521,7 +569,7 @@ impl TextService_Impl {
 
     fn present_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
         let state = self.state.get();
-        let composition = state.composition.borrow().clone();
+        let composition = state.input.borrow().composition.borrow().clone();
         let element = state.listing.borrow().as_ref().map(|listing| listing.element.clone());
         match (composition, element) {
             (Some(composition), Some(element)) if element.is_shown() => {
@@ -596,7 +644,7 @@ impl TextService_Impl {
 
     fn reposition_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
         let state = self.state.get();
-        let Some(composition) = state.composition.borrow().clone() else {
+        let Some(composition) = state.input.borrow().composition.borrow().clone() else {
             return Ok(());
         };
         let anchor = text_anchor(cookie, context, &composition);
@@ -620,8 +668,8 @@ fn select(context: &ITfContext, cookie: u32, range: ITfRange) -> Result<()> {
     result
 }
 
-fn same(left: &ITfContext, right: &ITfContext) -> bool {
-    left.cast::<IUnknown>().ok() == right.cast::<IUnknown>().ok()
+fn same<T: Interface>(left: &T, right: &T) -> bool {
+    matches!((left.cast::<IUnknown>(), right.cast::<IUnknown>()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn selection(cookie: u32, context: &ITfContext) -> Option<ITfRange> {
@@ -708,7 +756,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             state.notice.borrow_mut().take();
             state.allowed_context.borrow_mut().take();
             state.engine.borrow_mut().reset();
-            state.composition.borrow_mut().take();
+            state.input.replace(Rc::default());
             let Some(activation) = state.activation.borrow_mut().take() else {
                 return Ok(());
             };
@@ -750,6 +798,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard(|| {
             self.hide_chip();
             self.hide_notice();
+            self.follow_context(context.as_ref());
             Ok((self.wants(wparam, lparam) && self.takes_keys(context.as_ref())).into())
         })
     }
@@ -762,6 +811,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         guard(|| {
             self.hide_chip();
             self.hide_notice();
+            self.follow_context(context.as_ref());
             if !self.wants(wparam, lparam) || !self.takes_keys(context.as_ref()) {
                 return Ok(false.into());
             }
@@ -829,19 +879,38 @@ impl ITfCompositionSink_Impl for TextService_Impl {
     fn OnCompositionTerminated(&self, cookie: u32, composition: Ref<ITfComposition>) -> Result<()> {
         guard(|| {
             let state = self.state.get();
-            if state.composition.borrow_mut().take().is_none() {
+            let input = state.input.borrow().clone();
+            let ended = composition.ok()?;
+            if !input
+                .composition
+                .borrow()
+                .as_ref()
+                .is_some_and(|active| same(active, ended))
+            {
                 return Ok(());
             }
+            input.composition.borrow_mut().take();
+            state.input.replace(Rc::new(Input {
+                context: input.context.clone(),
+                ..Input::default()
+            }));
             self.hide_candidates();
             state.engine.borrow_mut().reset();
-            unsafe { composition.ok()?.GetRange()?.SetText(cookie, 0, &[]) }
+            unsafe { ended.GetRange()?.SetText(cookie, 0, &[]) }
         })
     }
 }
 
 impl ITfTextLayoutSink_Impl for TextService_Impl {
     fn OnLayoutChange(&self, context: Ref<ITfContext>, _code: TfLayoutCode, _view: Ref<ITfContextView>) -> Result<()> {
-        guard(|| self.request(context.ok()?, Edit::Reposition, TF_ES_READ))
+        guard(|| {
+            let context = context.ok()?;
+            let input = self.state.get().input.borrow().clone();
+            if input.context.as_ref().is_some_and(|owner| same(owner, context)) {
+                self.request(context, Edit::Reposition, TF_ES_READ)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -889,6 +958,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         guard(|| {
             self.state.get().allowed_context.borrow_mut().take();
             let context = focus.as_ref().and_then(|document| unsafe { document.GetTop() }.ok());
+            self.follow_context(context.as_ref());
             match context {
                 Some(context) => self.request_inspection(Some(&context), self.shows_chip_on_focus()),
                 None => self.hide_chip(),
@@ -909,6 +979,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 #[implement(ITfEditSession, Agile = false)]
 struct Session {
     service: ComObject<TextService>,
+    input: ThreadBound<Rc<Input>>,
     context: ThreadBound<ITfContext>,
     edit: Edit,
 }
@@ -917,6 +988,11 @@ impl ITfEditSession_Impl for Session_Impl {
     fn DoEditSession(&self, cookie: u32) -> Result<()> {
         guard(|| {
             let context = self.context.get();
+            let input = self.input.get();
+            let current = Rc::ptr_eq(input, &self.service.state.get().input.borrow());
+            if !current && !matches!(self.edit, Edit::Update { .. } | Edit::Clear) {
+                return Ok(());
+            }
             let result = match &self.edit {
                 Edit::Update {
                     committed,
@@ -924,14 +1000,18 @@ impl ITfEditSession_Impl for Session_Impl {
                     page,
                     notice,
                 } => {
-                    let updated = self.service.update(cookie, context, committed, preedit, page.as_ref());
-                    if let Some(notice) = notice
+                    let updated = self
+                        .service
+                        .update(cookie, context, input, committed, preedit, page.as_ref());
+                    if current
+                        && let Some(notice) = notice
                         && let Err(error) = self.service.show_notice(cookie, context, notice)
                     {
                         log(&format!("showing a notice failed: {error}"));
                     }
                     updated
                 }
+                Edit::Clear => self.service.update(cookie, context, input, &[], &[], None),
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
                 Edit::Present => self.service.present_candidates(cookie, context),
                 Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
@@ -1122,6 +1202,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = unsafe { self.document.Pop(TF_POPF_ALL) };
         }
+    }
+
+    #[test]
+    fn a_delayed_inspection_cannot_authorize_a_previous_context() {
+        let field = Field::new(&[IS_DEFAULT]);
+        let service = &field.host.service;
+        assert!(field.would_take(VK_KANJI));
+        let old = service.state.get().input.borrow().clone();
+        let session: ITfEditSession = Session {
+            service: service.clone(),
+            input: ThreadBound::new(old.clone()),
+            context: ThreadBound::new(field.context.clone()),
+            edit: Edit::Inspect { chip: false },
+        }
+        .into();
+        service.follow_context(Some(&field.host.context));
+        service.follow_context(Some(&field.context));
+        assert!(!Rc::ptr_eq(&old, &service.state.get().input.borrow()));
+        unsafe {
+            field.context.RequestEditSession(
+                service.activation(|a| a.client_id).unwrap(),
+                &session,
+                TF_ES_SYNC | TF_ES_READ,
+            )
+        }
+        .unwrap()
+        .ok()
+        .unwrap();
+        assert!(!service.accepts_keys(Some(&field.context)));
+        assert!(field.would_take(VK_KANJI));
     }
 
     #[test]
