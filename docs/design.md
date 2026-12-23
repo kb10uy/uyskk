@@ -324,11 +324,9 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - For a key that the engine says pastes, the addon takes the latest text from the clipboard addon of Fcitx, which follows the clipboard of the desktop. Without that addon nothing is pasted.
 - Warnings and errors also go to standard error. A line of a dictionary that cannot be parsed and a personal dictionary that cannot be saved are only reported there.
 
-`apps/uyskk-fcitx5/scripts/deploy.sh` builds the debug addon, stages it in `target/fcitx5-dev/`, and registers it for the user as `uyskk-dev`, so that it can be installed beside a release build. The icon of the input method is an icon of the `hicolor` theme, for which the script copies `assets/icon.svg`. Fcitx picks it all up when it restarts. An Fcitx that KWin started, as on Plasma Wayland, refuses to be replaced by `fcitx5 -r`, because it would lose the socket that KWin gave it, so there it takes a new login. With `--remove` the script removes the registration.
+`apps/uyskk-fcitx5/scripts/deploy.sh` builds the debug addon, stages it in `target/fcitx5-dev/`, and registers it for the user as `uyskk-dev`. With `--release` it installs a release build as `uyskk`, with the library in `~/.local/lib/fcitx5/`, and there is no other installer. Everything goes to the home directory, so it needs no privileges. The two can be installed side by side, and one Fcitx loads both, so the names that they register in it differ. They share the configuration but not the personal dictionary, as on Windows. The icon of the input method is an icon of the `hicolor` theme, for which the script copies `assets/icon.svg`. Fcitx picks it all up when it restarts. An Fcitx that KWin started, as on Plasma Wayland, refuses to be replaced by `fcitx5 -r`, because it would lose the socket that KWin gave it, so there it takes a new login. With `--remove` the script removes what it installed, but not the configuration or the personal dictionary.
 
 The test of the crate runs Fcitx inside the test process, with the addon and an input context that records what it receives.
-
-An installer is not there yet.
 
 ### Configuration files
 
