@@ -8,7 +8,7 @@ fn main() {
     let fcitx = pkg_config::Config::new()
         .atleast_version("5.1.13")
         .cargo_metadata(false)
-        .probe("Fcitx5Core")
+        .probe("Fcitx5Module")
         .unwrap();
 
     let mut build = cc::Build::new();

@@ -24,6 +24,7 @@
 #include <fcitx/instance.h>
 #include <fcitx/menu.h>
 #include <fcitx/statusarea.h>
+#include <fcitx-module/clipboard/clipboard_public.h>
 
 extern "C" fcitx::AddonFactory *uyskk_addon_factory();
 
@@ -77,7 +78,7 @@ std::string mode(fcitx::Instance &instance, Field &field) {
 // Each line of the answer is the key, whether it was accepted, everything committed so far, the preedit, the
 // page, and the input mode when it is announced or the notice. Instead of a key, `reset`, `click:` with a
 // row, `previous`, `next`, and `menu:` with an item of the menu are what the application and Fcitx itself do.
-// `config:` with a file puts that file in the place of config.toml.
+// `copy:` with a text puts it in the clipboard, and `config:` with a file puts that file in the place of config.toml.
 std::string type(fcitx::Instance &instance, std::istream &keys) {
     std::ostringstream answer;
     Field field(instance.inputContextManager());
@@ -94,6 +95,9 @@ std::string type(fcitx::Instance &instance, std::istream &keys) {
         } else if (token.starts_with("config:")) {
             const auto directory = std::filesystem::path(std::getenv("XDG_CONFIG_HOME")) / "uySKK";
             std::filesystem::rename(directory / token.substr(7), directory / "config.toml");
+        } else if (token.starts_with("copy:")) {
+            auto *clipboard = instance.addonManager().addon("clipboard", true);
+            clipboard->call<fcitx::IClipboard::setClipboard>("", token.substr(5));
         } else if (token.starts_with("menu:")) {
             auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
             status->menu()->actions().at(std::stoi(token.substr(5)))->activate(&field);
@@ -118,7 +122,7 @@ extern "C" long uyskk_harness_run(const char *keys, char *buffer, size_t capacit
         std::string answer;
         char name[] = "uyskk-test";
         char disable[] = "--disable=all";
-        char enable[] = "--enable=keyboard,uyskk-test";
+        char enable[] = "--enable=keyboard,clipboard,uyskk-test";
         char *arguments[] = {name, disable, enable};
         fcitx::Instance instance(3, arguments);
         fcitx::StaticAddonRegistry registry{{"uyskk-test", uyskk_addon_factory()}};

@@ -27,6 +27,7 @@
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
 #include <fcitx/userinterfacemanager.h>
+#include <fcitx-module/clipboard/clipboard_public.h>
 
 #include "uyskk.h"
 
@@ -54,8 +55,13 @@ public:
     size_t mode() const { return uyskk_session_mode(session_.get()); }
 
     bool key(const fcitx::Key &key) {
-        return updateIf(uyskk_session_key(session_.get(), key.sym(), fcitx::Key::keySymToUnicode(key.sym()),
-                                          key.states().toInteger()));
+        const auto unicode = fcitx::Key::keySymToUnicode(key.sym());
+        const auto states = key.states().toInteger();
+        if (uyskk_session_pastes(session_.get(), key.sym(), unicode, states)) {
+            const auto text = clipboard();
+            return updateIf(uyskk_session_paste(session_.get(), text.data(), text.size()));
+        }
+        return updateIf(uyskk_session_key(session_.get(), key.sym(), unicode, states));
     }
 
     void select(size_t row) { updateIf(uyskk_session_select(session_.get(), row)); }
@@ -78,6 +84,12 @@ public:
     }
 
 private:
+    // Empty as well if the clipboard addon of Fcitx is not there.
+    std::string clipboard() const {
+        auto *addon = instance_->addonManager().addon("clipboard", true);
+        return addon ? addon->call<fcitx::IClipboard::clipboard>(context_) : "";
+    }
+
     bool updateIf(bool consumed) {
         if (consumed) {
             update();

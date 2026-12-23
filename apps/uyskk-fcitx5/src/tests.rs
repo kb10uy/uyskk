@@ -72,7 +72,8 @@ fn types_through_fcitx_and_saves_at_exit() {
          K a k i space space space X click:0 n Control+g reset \
          q a l a Control+j K a menu:2 a menu:4 menu:0 \
          config:broken.toml menu:6 a config:fixed.toml menu:6 a \
-         K a k i space space numbersign menu:6 F1 Control+a",
+         K a k i space space numbersign menu:6 F1 Control+a \
+         K a Control+v copy:貼付 Control+v Control+g Control+v K a k i space Control+v",
     )
     .unwrap();
     let mut buffer = vec![0; 1 << 16];
@@ -172,6 +173,19 @@ fn types_through_fcitx_and_saves_at_exit() {
             "menu:6|1|か感じあ感じ牡蠣下記アｱああ牡蠣|||uySKK: 設定を再読み込みしました",
             "F1|0|か感じあ感じ牡蠣下記アｱああ牡蠣|||uySKK: 設定を再読み込みしました",
             "Control+a|0|か感じあ感じ牡蠣下記アｱああ牡蠣|||",
+            "K|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽k||",
+            "a|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カ||",
+            "Control+v|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カ||",
+            "copy:貼付|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カ||",
+            "Control+v|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カ貼付||",
+            "Control+g|1|か感じあ感じ牡蠣下記アｱああ牡蠣|||",
+            "Control+v|0|か感じあ感じ牡蠣下記アｱああ牡蠣|||",
+            "K|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽k||",
+            "a|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カ||",
+            "k|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カk||",
+            "i|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カキ||",
+            "space|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▼牡蠣||uySKK: DIR/config/uySKK/missing.dic: No such file or directory (os error 2)",
+            "Control+v|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|||",
         ]
     );
     // Nothing waited for the delayed save, so this is the one at exit.

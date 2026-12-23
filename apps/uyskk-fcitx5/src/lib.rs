@@ -12,6 +12,7 @@ use std::{
     panic::{self, AssertUnwindSafe},
     ptr,
     rc::Rc,
+    slice,
     sync::Arc,
     time::Duration,
 };
@@ -165,6 +166,25 @@ pub unsafe extern "C" fn uyskk_session_key(session: *mut Session, sym: u32, unic
     guard_session(session, |session| {
         key::translate(sym, unicode, states).is_some_and(|key| session.process_key(&key))
     })
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_pastes(session: *mut Session, sym: u32, unicode: u32, states: u32) -> bool {
+    guard_session(unsafe { &mut *session }, |session| {
+        key::translate(sym, unicode, states).is_some_and(|key| session.pastes(&key))
+    })
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed, and `data` points to `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_paste(session: *mut Session, data: *const u8, length: usize) -> bool {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(data, length) });
+    guard_session(unsafe { &mut *session }, |session| session.paste(&text))
 }
 
 /// # Safety

@@ -43,6 +43,10 @@ UyskkSession *uyskk_session_new(const UyskkShelf *shelf);
 void uyskk_session_free(UyskkSession *session);
 // Returns whether the key was consumed.
 bool uyskk_session_key(UyskkSession *session, uint32_t sym, uint32_t unicode, uint32_t states);
+// Whether the key asks for a paste of the clipboard, which then takes the place of the key.
+bool uyskk_session_pastes(UyskkSession *session, uint32_t sym, uint32_t unicode, uint32_t states);
+// Returns whether the paste was consumed. `data` is not null, even for an empty text.
+bool uyskk_session_paste(UyskkSession *session, const char *data, size_t length);
 // Commit the candidate on a row of the page, and turn the page. Both return whether anything was done.
 bool uyskk_session_select(UyskkSession *session, size_t row);
 bool uyskk_session_turn_page(UyskkSession *session, bool forward);

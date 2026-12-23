@@ -79,6 +79,17 @@ impl Session {
         self.accept(result)
     }
 
+    /// Whether the key asks for `paste` with the text of the clipboard instead of `process_key`.
+    pub fn pastes(&mut self, key: &KeyEvent) -> bool {
+        self.follow_config();
+        self.engine.pastes(key)
+    }
+
+    pub fn paste(&mut self, text: &str) -> bool {
+        let result = self.engine.paste(text);
+        self.accept(result)
+    }
+
     // Only a key applies a new configuration, so that a row that is clicked is the one that was shown.
     fn follow_config(&mut self) {
         let config = Arc::clone(&self.shared.config.borrow());
