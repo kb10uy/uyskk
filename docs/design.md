@@ -134,6 +134,8 @@ The server has no request to stop it, since any client could send one. The deplo
 
 The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese profile, and the TSF categories. Installing calls the same entry point.
 
+The profile names the DLL as its icon file. The icon is `assets/icon.ico`, which the build script of the frontend embeds with the resource compiler of the Windows SDK. A DLL registered before it had an icon has to be registered again.
+
 During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
 
 `crates/uyskk-windows/scripts/deploy.ps1` builds the DLL and the dictionary server and stages them in `target/tsf-dev/`, stopping the staged server if it runs. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.

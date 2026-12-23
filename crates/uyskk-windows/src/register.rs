@@ -64,8 +64,9 @@ pub fn register(module: HMODULE) -> Result<()> {
     let description = HSTRING::from(DESCRIPTION);
     let class = class_key();
     let server = format!(r"{class}\InprocServer32");
+    let path = module_path(module)?;
     set_string(&class, PCWSTR::null(), &description)?;
-    set_string(&server, PCWSTR::null(), &module_path(module)?)?;
+    set_string(&server, PCWSTR::null(), &path)?;
     set_string(&server, w!("ThreadingModel"), h!("Apartment"))?;
 
     unsafe {
@@ -76,7 +77,7 @@ pub fn register(module: HMODULE) -> Result<()> {
             JAPANESE,
             &PROFILE,
             &description,
-            &[],
+            &path,
             0,
             HKL(ptr::null_mut()),
             0,
