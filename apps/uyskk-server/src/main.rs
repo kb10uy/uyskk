@@ -38,7 +38,7 @@ fn accept<S: serve::Service + Send + Sync + 'static>(
 
 #[cfg(windows)]
 fn run() -> std::io::Result<std::convert::Infallible> {
-    use std::{io, sync::Arc, time::Duration};
+    use std::{env, io, sync::Arc, time::Duration};
 
     use uyskk_protocol::pipe::{self, Listener};
     use uyskk_shelf::{Directories, Shelf};
@@ -51,6 +51,9 @@ fn run() -> std::io::Result<std::convert::Infallible> {
 
     const SAVE_DELAY: Duration = Duration::from_secs(2);
 
+    for variable in ["APPDATA", "LOCALAPPDATA"] {
+        unsafe { env::remove_var(variable) };
+    }
     let name = pipe::default_name()?;
     let mut listener =
         Listener::bind(&name).map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))?;

@@ -179,6 +179,8 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 - On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
 - The frontend shows the error of a failed request in a notice beside the caret.
 
+The server finds the configuration and the log through the known folders of the user and not through `APPDATA` and `LOCALAPPDATA`, which it removes from its environment when it starts. Its environment is that of whichever application started it, and one server answers every application, so an application that was given another `APPDATA`, as portable ones are, must not decide which `config.toml` and which personal dictionary all of them get.
+
 The DLL starts `uyskksrv.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can end the server when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
 
 The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` and the personal dictionary next, and then accepts connections while the other dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long.
