@@ -25,6 +25,7 @@ const MYRIADS: [&str; 17] = [
     "不可思議",
     "無量大数",
 ];
+const EXPANSIONS: usize = 1000;
 
 /// Converts the numbers typed in a reading through the entries that have `#` in their place, as DDSKK does.
 pub struct Numeric<D>(pub D);
@@ -137,6 +138,9 @@ impl<D: Dictionary> Numeric<D> {
                 }
                 _ => convert(kind, number).into_iter().collect(),
             };
+            if texts.len().saturating_mul(forms.len()) > EXPANSIONS {
+                return Ok(Vec::new());
+            }
             texts = texts
                 .iter()
                 .flat_map(|text| forms.iter().map(move |form| format!("{text}{form}")))
@@ -273,6 +277,13 @@ mod tests {
             .unwrap();
         assert_eq!(candidates[1].annotation.as_deref(), Some("kanji"));
         assert_eq!(candidates[1].source.as_deref(), Some("#3回"));
+    }
+
+    #[test]
+    fn leaves_out_a_candidate_that_stands_for_too_many_texts() {
+        let forms = ('a'..='z').map(String::from).collect::<Vec<_>>().join("/");
+        let dictionary = numeric(&format!("1 /{forms}/\n#と#と# /#4#4/#4#4#4/\n"));
+        assert_eq!(texts(&dictionary, "1と1と1").len(), 26 * 26);
     }
 
     #[test]

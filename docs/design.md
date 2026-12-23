@@ -87,7 +87,7 @@ Numbers typed in a reading are converted through entries that have `#` in their 
 - A reading with digits is started with `StartReading`, `Q` by default, since a digit is not a conversion point.
 - Each run of ASCII digits in the stem becomes `#`, so `12かい` also looks up `#かい`, and `1がつ2にち` looks up `#がつ#にち`. The okurigana stays as it is.
 - The reading as typed is looked up first and its candidates come first. The candidates of the numeric entry follow, and a text that is already there is not repeated.
-- In a candidate, `#` and a digit take the next number of the reading, in order. A candidate that asks for more numbers than the reading has, or for a form that does not exist, is left out. A `#` without a digit stays as it is. A candidate without any `#` is offered unchanged.
+- In a candidate, `#` and a digit take the next number of the reading, in order. A candidate that asks for more numbers than the reading has, or for a form that does not exist, is left out. So is one that stands for more than 1000 texts, which repeating `#4` can reach, since every `#4` multiplies them by the candidates of its number. A `#` without a digit stays as it is. A candidate without any `#` is offered unchanged.
 
 | Form | `1234` becomes |
 | --- | --- |
