@@ -87,11 +87,12 @@ Direct mode leaves everything else to the application, including shortcuts, so t
 ### Resolution order in kana modes
 
 1. If a page of the candidate list is shown and the key is a character that labels a row, it selects the candidate on that row. A label without a row on the page is ignored. On a page, `l` is a label and does not switch to direct mode.
-2. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
-3. If the key is bound to a function that applies in the current state, it is that function.
-4. If the key is a character, it is text input.
-5. Space is text input while composing.
-6. Otherwise the key is ignored while composing and passed through if not.
+2. If an abbrev reading is being composed and the key is a character, it is text input. `q`, `l`, and uppercase letters are literal characters there.
+3. If the key is a character and appending it to the pending romaji continues a romaji rule, it is text input. `z` followed by `l` produces `→` instead of switching to direct mode.
+4. If the key is bound to a function that applies in the current state, it is that function.
+5. If the key is a character, it is text input.
+6. Space is text input while composing.
+7. Otherwise the key is ignored while composing and passed through if not.
 
 Functions apply as follows.
 
@@ -110,6 +111,7 @@ Functions apply as follows.
 | `PreviousCandidate` | `x` | In ▼ |
 | `PurgeCandidate` | `X` | In ▼ |
 | `Paste` | `C-v` | While composing |
+| `Abbrev` | `/` | In the normal state and ▼ |
 | `NextRow` | `Down` | In ▼ |
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
@@ -131,7 +133,7 @@ The input mode and the conversion state are independent.
 - Conversion states: normal, composing a reading (▽), selecting a candidate (▼).
 - Registrations: a stack of suspended conversions, each waiting for the word that is being typed for it.
 
-The reading is always stored in hiragana and rendered in the kana of the current input mode. Dictionary keys are therefore always hiragana.
+A reading typed as romaji is stored in hiragana and rendered in the kana of the current input mode, so its dictionary key does not depend on the mode. An abbrev reading is stored as typed.
 
 ### Normal
 
@@ -147,6 +149,14 @@ Text input goes through the romaji converter and the result is committed. A conv
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch. So does `HiraganaMode` from another kana mode.
 - `Cancel` discards the reading.
 - `Backspace` removes the last romaji character, then the last okurigana character, then the last reading character. With nothing left it returns to normal.
+
+### Abbrev
+
+`Abbrev` starts ▽ with an empty reading that is typed literally, to look up words such as `skk`. It first flushes the pending romaji, or commits the candidate in ▼. In a kana ▽ it does not apply, so `/` joins the reading.
+
+- Characters join the reading without romaji conversion. None of them marks a conversion point, so there is no okurigana.
+- `ToggleHalfwidthKatakana` commits the reading in full-width ASCII, as in DDSKK. `ToggleKana` commits it as it is, when it is bound to a key that is not a character.
+- Everything else works as in ▽. The reading is still literal after a return from ▼ or from a registration.
 
 ### Okurigana
 
@@ -308,7 +318,7 @@ The first implementation covers the five input modes, conversion with and withou
 | Completion and narrowing | Sub-states of ▽, with a completion list in the snapshot |
 | Cursor movement in ▽ | Edits to the reading are confined to one place so they can become cursor-relative |
 | Reconversion | A command that carries text, as pasting does |
-| Abbrev mode, prefixes and suffixes, numeric conversion | New functions and lookup key forms |
+| Prefixes and suffixes, numeric conversion | New functions and lookup key forms |
 | Sticky conversion point | An entry in the conversion point table |
 | Deferred romaji rules for kana keyboards | A flag on a romaji rule |
 | Learning generated candidates | A candidate keeps the source text to write back |

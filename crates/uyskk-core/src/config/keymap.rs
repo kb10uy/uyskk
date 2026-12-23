@@ -21,6 +21,7 @@ pub enum Function {
     PreviousPage,
     PurgeCandidate,
     Paste,
+    Abbrev,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +57,7 @@ impl FromStr for Function {
             "previous_page" => Self::PreviousPage,
             "purge_candidate" => Self::PurgeCandidate,
             "paste" => Self::Paste,
+            "abbrev" => Self::Abbrev,
             _ => return Err(ParseFunctionError(name.to_owned())),
         })
     }
@@ -113,6 +115,7 @@ impl Default for Keymap {
             (KeyEvent::new(Key::Left), Function::PreviousPage),
             (KeyEvent::new(Key::Char('X')), Function::PurgeCandidate),
             (KeyEvent::ctrl(Key::Char('v')), Function::Paste),
+            (KeyEvent::new(Key::Char('/')), Function::Abbrev),
         ];
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
@@ -137,6 +140,7 @@ mod tests {
         );
         assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
         assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('v'))), Some(Function::Paste));
+        assert_eq!(keymap.function(&KeyEvent::new(Key::Char('/'))), Some(Function::Abbrev));
         assert_eq!(
             keymap.function(&KeyEvent::new(Key::Space)),
             Some(Function::NextCandidate)
@@ -179,6 +183,7 @@ mod tests {
         assert_eq!("hiragana_mode".parse(), Ok(Function::HiraganaMode));
         assert_eq!("fullwidth_ascii_mode".parse(), Ok(Function::FullwidthAsciiMode));
         assert_eq!("paste".parse(), Ok(Function::Paste));
+        assert_eq!("abbrev".parse(), Ok(Function::Abbrev));
         let error = "Commit".parse::<Function>().unwrap_err();
         assert_eq!(error.to_string(), "unknown function: Commit");
     }

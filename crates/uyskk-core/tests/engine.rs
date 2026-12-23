@@ -24,6 +24,7 @@ fn dictionary() -> MemoryDictionary {
     dictionary.insert("かんj", &["感"]);
     dictionary.insert("かk", &["書"]);
     dictionary.insert("まt", &["待"]);
+    dictionary.insert("skk", &["SKK", "Simple Kana to Kanji"]);
     dictionary
 }
 
@@ -103,7 +104,7 @@ fn switches_input_modes() {
 fn types_fullwidth_ascii() {
     check(&[
         (F, "a B 1 SPC ~", "", "ａＢ１\u{3000}～", F),
-        (F, "q l L x", "", "ｑｌＬｘ", F),
+        (F, "q l L x /", "", "ｑｌＬｘ／", F),
         (F, "RET DEL C-a あ", "", "", F),
     ]);
 }
@@ -120,6 +121,7 @@ fn types_kana() {
         (H, "h o n d a", "", "ほんだ", H),
         (H, "k z a", "", "ざ", H),
         (H, "z l", "", "→", H),
+        (H, "z /", "", "・", H),
         (H, "x a", "", "ぁ", H),
         (H, "x t u", "", "っ", H),
         (H, "1 2 !", "", "12!", H),
@@ -157,6 +159,8 @@ fn composes_readings() {
         (H, "n K a", "▽か", "ん", H),
         (H, "N i h o n g o", "▽にほんご", "", H),
         (H, "K a 1", "▽か1", "", H),
+        (H, "K a /", "▽か/", "", H),
+        (H, "K a / k a", "▽か/か", "", H),
         (K, "N i h o n g o", "▽ニホンゴ", "", K),
         (HK, "G a", "▽ｶﾞ", "", HK),
         (H, "N i C-j", "", "に", H),
@@ -269,6 +273,93 @@ fn edits_unfinished_okurigana() {
 }
 
 #[test]
+fn types_abbrev_readings_literally() {
+    check(&[
+        (H, "/", "▽", "", H),
+        (H, "/ s k k", "▽skk", "", H),
+        (H, "/ q l L x X Q / K a 1", "▽qlLxXQ/Ka1", "", H),
+        (H, "n /", "▽", "ん", H),
+        (H, "/ s k k C-j", "", "skk", H),
+        (H, "/ s k k RET", "", "skk", H),
+        (H, "/ s k k RET k a", "", "skkか", H),
+        (H, "/ s k k C-g", "", "", H),
+        (H, "/ s k k C-g k a", "", "か", H),
+        (H, "/ s k DEL", "▽s", "", H),
+        (H, "/ s DEL", "▽", "", H),
+        (H, "/ s DEL k a", "▽ka", "", H),
+        (H, "/ s DEL DEL", "", "", H),
+        (H, "/ s DEL DEL k a", "", "か", H),
+        (H, "/ SPC", "▽", "", H),
+        (H, "/ SPC k a", "▽ka", "", H),
+        (K, "/ k a", "▽ka", "", K),
+        (K, "/ k a C-j", "", "ka", K),
+        (HK, "/ k a C-j", "", "ka", HK),
+    ]);
+}
+
+#[test]
+fn commits_abbrev_readings_in_fullwidth_ascii() {
+    check(&[
+        (H, "/ S k k ! C-q", "", "Ｓｋｋ！", H),
+        (K, "/ S k k ! C-q", "", "Ｓｋｋ！", K),
+        (HK, "/ S k k ! C-q", "", "Ｓｋｋ！", HK),
+        (H, "/ C-q", "", "", H),
+        (H, "/ s C-q k a", "", "ｓか", H),
+    ]);
+}
+
+#[test]
+fn commits_abbrev_readings_unchanged_by_a_kana_key_that_types_nothing() {
+    for mode in [H, K, HK] {
+        let mut config = Config::default();
+        config.keymap.bind(Key::Tab.into(), Function::ToggleKana);
+        let mut engine = Engine::new(Arc::new(config), Arc::new(dictionary()));
+        engine.set_mode(mode);
+        assert_eq!(feed(&mut engine, "/ s k k TAB"), "skk", "{mode:?}");
+        assert_eq!((preedit(&engine).as_str(), engine.snapshot().mode), ("", mode));
+    }
+}
+
+#[test]
+fn converts_abbrev_readings() {
+    check(&[
+        (H, "/ s k k SPC", "▼SKK", "", H),
+        (H, "/ s k k SPC SPC", "▼Simple Kana to Kanji", "", H),
+        (H, "/ s k k SPC SPC x", "▼SKK", "", H),
+        (H, "/ s k k SPC C-j", "", "SKK", H),
+        (H, "/ s k k SPC RET", "", "SKK", H),
+        (K, "/ s k k SPC C-j", "", "SKK", K),
+        (H, "/ s k k SPC k a", "", "SKKか", H),
+        (H, "/ s k k SPC K a", "▽か", "SKK", H),
+        (H, "/ s k k SPC /", "▽", "SKK", H),
+        (H, "/ s k k SPC / k a", "▽ka", "SKK", H),
+        (H, "K a n j i SPC / k a", "▽ka", "漢字", H),
+        (H, "/ s k k SPC C-g", "▽skk", "", H),
+        (H, "/ s k k SPC C-g q a", "▽skkqa", "", H),
+        (H, "/ s k k SPC x q a", "▽skkqa", "", H),
+        (H, "/ s k k SPC X Y q a", "▽skkqa", "", H),
+    ]);
+}
+
+#[test]
+fn registers_words_for_abbrev_readings() {
+    check(&[
+        (H, "/ f o o SPC", "[登録:foo]", "", H),
+        (H, "/ f o o SPC k a", "[登録:foo]か", "", H),
+        (H, "/ f o o SPC k a RET", "", "か", H),
+        (H, "/ f o o SPC k a RET k a", "", "かか", H),
+        (H, "/ f o o SPC C-g q a", "▽fooqa", "", H),
+        (H, "/ f o o SPC RET q a", "▽fooqa", "", H),
+        (H, "/ s k k SPC SPC SPC", "[登録:skk]", "", H),
+        (H, "/ s k k SPC SPC SPC C-g", "▼Simple Kana to Kanji", "", H),
+        (H, "H o g e SPC / s k", "[登録:ほげ]▽sk", "", H),
+        (H, "H o g e SPC / s k RET", "[登録:ほげ]sk", "", H),
+        (H, "H o g e SPC / s k k SPC RET RET", "", "SKK", H),
+        (H, "/ f o o SPC / b a r SPC", "[登録:foo][登録:bar]", "", H),
+    ]);
+}
+
+#[test]
 fn reports_each_step() {
     check_steps(&[
         ("K", "▽k", ""),
@@ -294,7 +385,7 @@ fn reports_each_step() {
 fn passes_keys_through_in_direct_mode() {
     let mut engine = engine();
     engine.set_mode(D);
-    assert_eq!(consumes(&engine, "a K q l RET SPC DEL C-c"), [false; 8]);
+    assert_eq!(consumes(&engine, "a K q l / RET SPC DEL C-c"), [false; 9]);
     assert_eq!(consumes(&engine, "C-j"), [true]);
 }
 
@@ -346,6 +437,8 @@ fn selects_a_mode_whatever_the_mode_was() {
         (K, "Muhenkan", "", "", D),
         (H, "K a Muhenkan", "", "か", D),
         (H, "K a n j i SPC Muhenkan a", "", "漢字", D),
+        (H, "/ s k k Muhenkan", "", "skk", D),
+        (K, "/ s k k Henkan", "", "skk", H),
         (H, "H o g e SPC L a Muhenkan a", "[登録:ほげ]ａa", "", D),
         (F, "l", "", "ｌ", F),
     ];
@@ -373,7 +466,7 @@ fn consumes_the_keys_that_select_a_mode_where_they_change_it() {
 
 #[test]
 fn consumes_every_key_while_composing() {
-    for keys in ["k", "K a", "O k u R", "K a n j i SPC"] {
+    for keys in ["k", "K a", "O k u R", "K a n j i SPC", "/", "/ s k k"] {
         let mut engine = engine();
         feed(&mut engine, keys);
         assert_eq!(
@@ -507,6 +600,9 @@ fn builds_lookup_keys() {
         (H, "O k u s S u", "おくっ", Some(('s', "す"))),
         (H, "O k u R k u", "おく", Some(('k', "く"))),
         (H, "A k A", "あ", Some(('k', "か"))),
+        (H, "/ s k k SPC", "skk", None),
+        (H, "/ G i t H u b SPC", "GitHub", None),
+        (K, "/ k a SPC", "ka", None),
     ];
     for &(mode, keys, stem, okuri) in rows {
         let recording = Arc::new(Recording::default());
@@ -543,6 +639,8 @@ fn reports_lookup_errors() {
         }
     );
     assert_eq!(preedit(&engine), "▽に");
+    feed(&mut engine, "C-g / k SPC a");
+    assert_eq!(preedit(&engine), "▽ka");
 }
 
 #[test]
@@ -696,6 +794,7 @@ fn pastes_text_into_the_reading_and_the_word() {
         ("K a", "漢字", "▽か漢字", ""),
         ("K a n", "じ", "▽かんじ", ""),
         ("O k u R", "る", "▽おく*r", ""),
+        ("/ s", "kk", "▽skk", ""),
         ("K a n j i SPC", "です", "", "漢字です"),
         ("K a n j i SPC X", "です", "▼漢字[削除?(Y/n)]", ""),
         ("K a n j i SPC", "\r\n", "▼漢字", ""),
@@ -815,6 +914,8 @@ fn learns_the_candidate_that_is_committed() {
         ("O k u R i SPC a", "おくr[り] 贈"),
         ("K a n g a E r u", "かんがe[え] 考"),
         ("M a T t e C-j", "まt[って] 待"),
+        ("/ s k k SPC C-j", "skk SKK"),
+        ("/ s k k SPC SPC /", "skk Simple Kana to Kanji"),
     ];
     for (keys, expected) in rows {
         let dictionary = Arc::new(Learning::default());
@@ -849,6 +950,7 @@ fn learns_the_registered_word_for_the_key_that_started_it() {
         ("H o g e R u a RET", &["ほげr[る] あ"]),
         ("K a n j i SPC SPC SPC SPC l k RET", &["かんじ k"]),
         ("H o g e SPC F u g a SPC a RET i RET", &["ふが あ", "ほげ あい"]),
+        ("/ f o o SPC a RET", &["foo あ"]),
         ("H o g e SPC a C-g", &[]),
         ("H o g e SPC RET", &[]),
     ];
