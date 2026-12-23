@@ -59,7 +59,7 @@ impl TextService_Impl {
         let manager: ITfUIElementMgr = thread_manager.cast()?;
         let document = unsafe { context.GetDocumentMgr() }?;
         let element = ComObject::new(CandidateListElement::new(self.to_object(), document, page.clone()));
-        let list: ITfCandidateListUIElement = element.to_interface();
+        let list: ITfCandidateListUIElementBehavior = element.to_interface();
         let mut shown = BOOL::from(true);
         let mut id = 0;
         if let Err(error) = unsafe { manager.BeginUIElement(&list, &mut shown, &mut id) } {
@@ -80,6 +80,11 @@ impl TextService_Impl {
         {
             log(&format!("showing the candidate list again failed: {error}"));
         }
+    }
+
+    pub fn choose(&self, choice: Choice) -> bool {
+        let owner = self.state.get().input.borrow().context.clone();
+        owner.is_some_and(|context| self.drive(&context, |engine| engine.choose(choice)))
     }
 
     pub(super) fn present_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {

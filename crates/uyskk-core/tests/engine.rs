@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use uyskk_core::{
-    Config, Conversion, Dictionary, DictionaryError, Engine, Function, InputMode, Key, LookupKey, MemoryDictionary,
-    ProcessResult, parse_key_sequence,
+    Choice, Config, Conversion, Dictionary, DictionaryError, Engine, Function, InputMode, Key, LookupKey,
+    MemoryDictionary, ProcessResult, parse_key_sequence,
 };
 
 const H: InputMode = InputMode::Hiragana;
@@ -1197,6 +1197,69 @@ fn selects_listed_candidates_by_label() {
             "{keys}"
         );
     }
+}
+
+#[test]
+fn takes_the_choice_of_whoever_draws_the_list() {
+    let rows: &[(&str, &[Choice], &str, &str)] = &[
+        ("SPC SPC SPC SPC", &[Choice::Row(2)], "", "▼候7"),
+        ("SPC SPC SPC SPC", &[Choice::Row(6), Choice::Row(0)], "", "▼候5"),
+        ("SPC SPC SPC SPC", &[Choice::Row(2), Choice::Commit], "候7", ""),
+        ("SPC SPC SPC SPC", &[Choice::Commit], "候5", ""),
+        ("SPC SPC SPC SPC", &[Choice::Row(2), Choice::Cancel], "", "▽こう"),
+        ("PageDown PageDown PageDown", &[Choice::Row(1)], "", "▼候20"),
+    ];
+    for &(keys, choices, expected_committed, expected_preedit) in rows {
+        let mut engine = listing_engine();
+        feed(&mut engine, "K o u SPC");
+        feed(&mut engine, keys);
+        let mut committed = String::new();
+        for &choice in choices {
+            let result = engine.choose(choice);
+            assert!(result.consumed, "{keys} {choice:?}");
+            committed.push_str(&result.committed);
+        }
+        assert_eq!(
+            (committed.as_str(), preedit(&engine).as_str()),
+            (expected_committed, expected_preedit),
+            "{keys} {choices:?}"
+        );
+    }
+}
+
+#[test]
+fn takes_no_choice_without_a_page_or_a_row_for_it() {
+    let rows = [
+        ("", Choice::Commit),
+        ("K o u", Choice::Cancel),
+        ("K o u SPC SPC SPC SPC", Choice::Row(0)),
+        ("K o u SPC SPC SPC SPC", Choice::Commit),
+        ("K o u SPC SPC SPC SPC SPC", Choice::Row(7)),
+        ("K o u SPC SPC SPC SPC SPC", Choice::Row(usize::MAX)),
+        ("K o u SPC PageDown PageDown PageDown", Choice::Row(2)),
+        ("K o u SPC SPC SPC SPC SPC X", Choice::Commit),
+    ];
+    for (keys, choice) in rows {
+        let mut engine = listing_engine();
+        feed(&mut engine, keys);
+        let before = preedit(&engine);
+        assert_eq!(engine.choose(choice), ProcessResult::default(), "{keys} {choice:?}");
+        assert_eq!(preedit(&engine), before, "{keys} {choice:?}");
+    }
+}
+
+#[test]
+fn adds_the_chosen_candidate_to_the_word_being_registered() {
+    let dictionary = Arc::new(Learning::default());
+    let mut engine = engine_with(dictionary.clone());
+    feed(&mut engine, "H o g e SPC K a n j i SPC SPC SPC");
+    let mut config = Config::default();
+    config.candidate_list.inline = 0;
+    engine.set_config(Arc::new(config));
+    assert_eq!(engine.choose(Choice::Row(1)).committed, "");
+    assert_eq!(engine.choose(Choice::Commit).committed, "");
+    assert_eq!(preedit(&engine), "[登録:ほげ]感じ");
+    assert_eq!(*dictionary.learned.lock().unwrap(), ["かんじ 感じ"]);
 }
 
 #[test]

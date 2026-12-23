@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use uyskk_core::{Config, Engine, InputMode};
+use uyskk_core::{Choice, Config, Engine, InputMode, ProcessResult};
 use windows::{
     Win32::{
         Foundation::{E_UNEXPECTED, LPARAM, RECT, WPARAM},
@@ -20,7 +20,7 @@ use windows::{
             TextServices::{
                 CLSID_TF_CategoryMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
                 GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
-                GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCandidateListUIElement, ITfCategoryMgr,
+                GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCandidateListUIElementBehavior, ITfCategoryMgr,
                 ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition,
                 ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView,
                 ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr,
@@ -250,6 +250,36 @@ impl TextService_Impl {
         self.accepts_keys(context)
     }
 
+    fn drive(&self, context: &ITfContext, operate: impl FnOnce(&mut Engine) -> ProcessResult) -> bool {
+        let mut engine = self.state.get().engine.borrow_mut();
+        let previous = engine.mode();
+        let result = operate(&mut engine);
+        self.adopt_settings(&mut engine);
+        let snapshot = engine.snapshot();
+        let mode = snapshot.mode;
+        let edit = Edit::Update {
+            committed: result.committed.encode_utf16().collect(),
+            preedit: snapshot.preedit.to_string().encode_utf16().collect(),
+            page: snapshot.candidates.as_ref().and_then(Page::new),
+            notice: result.error.as_ref().map(|error| notice::text(&error.to_string())),
+        };
+        drop(engine);
+        if !result.consumed {
+            return false;
+        }
+        if let Some(error) = &result.error {
+            log(&format!("dictionary request failed: {error}"));
+            ensure_server_running();
+        }
+        if let Err(error) = self.request(context, edit, TF_ES_READWRITE) {
+            log(&format!("update failed: {error}"));
+        }
+        if mode != previous {
+            self.mode_changed(Some(context));
+        }
+        true
+    }
+
     fn request_inspection(&self, context: Option<&ITfContext>, chip: bool) {
         let Some(context) = context.cloned().or_else(|| self.focused_context()) else {
             return;
@@ -408,37 +438,14 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let Some(key) = key::from_message(wparam, lparam) else {
                 return Ok(false.into());
             };
-            let mut engine = self.state.get().engine.borrow_mut();
-            let previous = engine.mode();
-            let result = if engine.pastes(&key) {
-                engine.paste(&clipboard::text().unwrap_or_default())
-            } else {
-                engine.process_key(&key)
-            };
-            self.adopt_settings(&mut engine);
-            let snapshot = engine.snapshot();
-            let mode = snapshot.mode;
-            let edit = Edit::Update {
-                committed: result.committed.encode_utf16().collect(),
-                preedit: snapshot.preedit.to_string().encode_utf16().collect(),
-                page: snapshot.candidates.as_ref().and_then(Page::new),
-                notice: result.error.as_ref().map(|error| notice::text(&error.to_string())),
-            };
-            drop(engine);
-            if !result.consumed {
-                return Ok(false.into());
-            }
-            if let Some(error) = &result.error {
-                log(&format!("dictionary request failed: {error}"));
-                ensure_server_running();
-            }
-            if let Err(error) = self.request(context.ok()?, edit, TF_ES_READWRITE) {
-                log(&format!("update failed: {error}"));
-            }
-            if mode != previous {
-                self.mode_changed(context.as_ref());
-            }
-            Ok(true.into())
+            let consumed = self.drive(context.ok()?, |engine| {
+                if engine.pastes(&key) {
+                    engine.paste(&clipboard::text().unwrap_or_default())
+                } else {
+                    engine.process_key(&key)
+                }
+            });
+            Ok(consumed.into())
         })
     }
 
@@ -525,11 +532,15 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_KANJI},
-        TextServices::{
-            IS_DEFAULT, IS_NUMERIC_PIN, IS_PASSWORD, ITextStoreACP, InputScope, TF_CLUIE_SELECTION, TF_CLUIE_STRING,
-            TF_POPF_ALL,
+    use uyskk_core::{MemoryDictionary, parse_key_sequence};
+    use windows::Win32::{
+        Foundation::E_INVALIDARG,
+        UI::{
+            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_KANJI},
+            TextServices::{
+                IS_DEFAULT, IS_NUMERIC_PIN, IS_PASSWORD, ITextStoreACP, InputScope, TF_CLUIE_SELECTION,
+                TF_CLUIE_STRING, TF_POPF_ALL,
+            },
         },
     };
 
@@ -703,6 +714,63 @@ mod tests {
     impl Drop for Field {
         fn drop(&mut self) {
             let _ = unsafe { self.document.Pop(TF_POPF_ALL) };
+        }
+    }
+
+    fn listed() -> (Field, ITfCandidateListUIElementBehavior) {
+        let field = Field::new(&[IS_DEFAULT]);
+        let service = &field.host.service;
+        let _sink = watch(&service.activation(|a| a.thread_manager.clone()).unwrap(), false);
+        service.follow_context(Some(&field.context));
+        let mut dictionary = MemoryDictionary::new();
+        dictionary.insert("こう", &["候1", "候2", "候3", "候4", "候5", "候6", "候7"]);
+        let mut engine = Engine::new(Arc::new(Config::default()), Arc::new(dictionary));
+        for key in parse_key_sequence("K o u SPC SPC SPC SPC SPC").unwrap() {
+            engine.process_key(&key);
+        }
+        let page = Page::new(engine.snapshot().candidates.as_ref().unwrap()).unwrap();
+        *service.state.get().engine.borrow_mut() = engine;
+        assert!(!service.announce(&field.context, &page));
+        let mut elements = [None];
+        let mut fetched = 0;
+        unsafe {
+            let manager: ITfUIElementMgr = service.activation(|a| a.thread_manager.cast()).unwrap().unwrap();
+            manager
+                .EnumUIElements()
+                .unwrap()
+                .Next(&mut elements, &mut fetched)
+                .unwrap();
+        }
+        let list = elements[0].take().unwrap().cast().unwrap();
+        (field, list)
+    }
+
+    fn preedit(field: &Field) -> String {
+        let engine = field.host.service.state.get().engine.borrow();
+        engine.snapshot().preedit.to_string()
+    }
+
+    #[test]
+    fn an_application_selects_and_commits_from_the_list_it_draws() {
+        let (field, list) = listed();
+        unsafe {
+            assert_eq!(list.SetSelection(3).unwrap_err().code(), E_INVALIDARG);
+            assert_eq!(preedit(&field), "▼候5");
+            list.SetSelection(2).unwrap();
+            assert_eq!(preedit(&field), "▼候7");
+            list.Finalize().unwrap();
+            assert_eq!(preedit(&field), "");
+            assert_eq!(list.Abort().unwrap_err().code(), E_UNEXPECTED);
+        }
+    }
+
+    #[test]
+    fn an_application_closes_the_list_it_draws() {
+        let (field, list) = listed();
+        unsafe {
+            list.Abort().unwrap();
+            assert_eq!(preedit(&field), "▽こう");
+            assert_eq!(list.Finalize().unwrap_err().code(), E_UNEXPECTED);
         }
     }
 

@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
 
+use uyskk_core::Choice;
 use windows::{
     Win32::{
-        Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER},
+        Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, E_UNEXPECTED},
         UI::TextServices::{
-            ITfCandidateListUIElement, ITfCandidateListUIElement_Impl, ITfDocumentMgr, ITfUIElement_Impl,
-            TF_CLUIE_COUNT, TF_CLUIE_CURRENTPAGE, TF_CLUIE_DOCUMENTMGR, TF_CLUIE_PAGEINDEX, TF_CLUIE_SELECTION,
-            TF_CLUIE_STRING,
+            ITfCandidateListUIElement_Impl, ITfCandidateListUIElementBehavior, ITfCandidateListUIElementBehavior_Impl,
+            ITfDocumentMgr, ITfUIElement_Impl, TF_CLUIE_COUNT, TF_CLUIE_CURRENTPAGE, TF_CLUIE_DOCUMENTMGR,
+            TF_CLUIE_PAGEINDEX, TF_CLUIE_SELECTION, TF_CLUIE_STRING,
         },
     },
     core::{BOOL, BSTR, ComObject, Error, GUID, Result, implement},
@@ -50,7 +51,7 @@ struct State {
     shown: Cell<bool>,
 }
 
-#[implement(ITfCandidateListUIElement, Agile = false)]
+#[implement(ITfCandidateListUIElementBehavior, Agile = false)]
 pub struct CandidateListElement {
     state: ThreadBound<State>,
 }
@@ -90,6 +91,14 @@ impl CandidateListElement_Impl {
 
     pub fn detach(&self) {
         self.state.get().service.borrow_mut().take();
+    }
+
+    fn choose(&self, choice: Choice) -> Result<()> {
+        let service = self.state.get().service.borrow().clone();
+        match service {
+            Some(service) if service.choose(choice) => Ok(()),
+            _ => Err(E_UNEXPECTED.into()),
+        }
     }
 }
 
@@ -166,6 +175,26 @@ impl ITfCandidateListUIElement_Impl for CandidateListElement_Impl {
     }
 }
 
+impl ITfCandidateListUIElementBehavior_Impl for CandidateListElement_Impl {
+    fn SetSelection(&self, index: u32) -> Result<()> {
+        guard(|| {
+            let row = index as usize;
+            if row >= self.state.get().page.borrow().rows.len() {
+                return Err(E_INVALIDARG.into());
+            }
+            self.choose(Choice::Row(row))
+        })
+    }
+
+    fn Finalize(&self) -> Result<()> {
+        guard(|| self.choose(Choice::Commit))
+    }
+
+    fn Abort(&self) -> Result<()> {
+        guard(|| self.choose(Choice::Cancel))
+    }
+}
+
 #[cfg(test)]
 pub mod testing {
     use windows::{
@@ -173,7 +202,8 @@ pub mod testing {
             Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK},
             System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx},
             UI::TextServices::{
-                CLSID_TF_ThreadMgr, ITfSource, ITfThreadMgr, ITfUIElementMgr, ITfUIElementSink, ITfUIElementSink_Impl,
+                CLSID_TF_ThreadMgr, ITfCandidateListUIElement, ITfSource, ITfThreadMgr, ITfUIElementMgr,
+                ITfUIElementSink, ITfUIElementSink_Impl,
             },
         },
         core::{IUnknown, Interface},
@@ -315,7 +345,7 @@ mod tests {
             document.clone(),
             page(&["漢字", "感じ", "幹事"], 0),
         ));
-        let list: ITfCandidateListUIElement = element.to_interface();
+        let list: ITfCandidateListUIElementBehavior = element.to_interface();
         let ui: ITfUIElementMgr = manager.cast().unwrap();
 
         let mut show = BOOL::from(true);
@@ -346,7 +376,7 @@ mod tests {
         let document = unsafe { manager.CreateDocumentMgr() }.unwrap();
         let service = ComObject::new(TextService::new());
         let element = ComObject::new(CandidateListElement::new(service, document, page(&["a", "b"], 1)));
-        let list: ITfCandidateListUIElement = element.to_interface();
+        let list: ITfCandidateListUIElementBehavior = element.to_interface();
         let mut index = [9, 9];
         let mut count = 0;
         unsafe {
@@ -367,6 +397,22 @@ mod tests {
             assert!(base.IsShown().unwrap().as_bool());
             base.Show(false).unwrap();
             assert!(!base.IsShown().unwrap().as_bool());
+        }
+    }
+
+    #[test]
+    fn a_choice_that_the_service_does_not_take_is_refused() {
+        let (manager, _) = thread_manager();
+        let document = unsafe { manager.CreateDocumentMgr() }.unwrap();
+        let service = ComObject::new(TextService::new());
+        let element = ComObject::new(CandidateListElement::new(service, document, page(&["a", "b"], 1)));
+        let list: ITfCandidateListUIElementBehavior = element.to_interface();
+        unsafe {
+            assert_eq!(list.SetSelection(2).unwrap_err().code(), E_INVALIDARG);
+            assert_eq!(list.SetSelection(0).unwrap_err().code(), E_UNEXPECTED);
+            assert_eq!(list.Finalize().unwrap_err().code(), E_UNEXPECTED);
+            element.detach();
+            assert_eq!(list.Abort().unwrap_err().code(), E_UNEXPECTED);
         }
     }
 }

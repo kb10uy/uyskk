@@ -230,7 +230,8 @@ An application that lists candidates itself gets them through `ITfCandidateListU
 - The element holds what the window would list: the rows of the current page as one page of candidates, with the selected row. It has no labels, annotations, or count of all candidates, because the interface has no place for them. The application cannot divide the page differently.
 - The updated flags say whether the count, the strings, or the selection changed since the update before.
 - The application can hide and show the window later through the element. Showing needs the place of the preedit, so it happens in an edit session of its own.
-- The element does not take a selection or a commit from the application. `ITfCandidateListUIElementBehavior` is left for later.
+- The element is an `ITfCandidateListUIElementBehavior`, so the application can act on the list it draws. `SetSelection` selects a row of the page, `Finalize` commits the selected candidate, and `Abort` returns to ▽ as `Cancel` does. Each goes to the engine as a choice and comes back as an update, like a key.
+- `SetSelection` with a row that the page does not have is an invalid argument. A call that finds no page to act on fails, as after the list ended or during the question of `PurgeCandidate`.
 - The mode chip and the notice are not UI elements, so they still appear in such an application.
 
 The element is tested against the thread manager of the system, with a test sink in place of the application.

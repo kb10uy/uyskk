@@ -34,6 +34,13 @@ pub struct ProcessResult {
     pub error: Option<DictionaryError>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Row(usize),
+    Commit,
+    Cancel,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registering {
     pub reading: String,
@@ -292,6 +299,28 @@ impl Engine {
                 result.committed.push_str(&text);
             }
         }
+        self.deliver(self.registrations.len(), &mut result);
+        result
+    }
+
+    pub fn choose(&mut self, choice: Choice) -> ProcessResult {
+        let mut result = ProcessResult::default();
+        let State::Selecting(selecting) = &mut self.state else {
+            return result;
+        };
+        let list = &self.config.candidate_list;
+        let Some(page) = list.page(selecting.index, selecting.candidates.len()) else {
+            return result;
+        };
+        match choice {
+            Choice::Row(row) => match page.start.checked_add(row) {
+                Some(index) if index < page.end => selecting.index = index,
+                _ => return result,
+            },
+            Choice::Commit => self.commit(self.mode, &mut result),
+            Choice::Cancel => self.cancel(),
+        }
+        result.consumed = true;
         self.deliver(self.registrations.len(), &mut result);
         result
     }
