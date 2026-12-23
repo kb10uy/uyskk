@@ -78,6 +78,7 @@ struct State {
     dictionary: Arc<ServerDictionary>,
     chip_on_focus: Cell<bool>,
     allowed_context: RefCell<Option<ITfContext>>,
+    learning: Cell<bool>,
     input: RefCell<Rc<Input>>,
     candidates: RefCell<Option<CandidateWindow>>,
     listing: RefCell<Option<Listing>>,
@@ -115,6 +116,7 @@ impl TextService {
                 dictionary,
                 chip_on_focus: Cell::new(true),
                 allowed_context: RefCell::new(None),
+                learning: Cell::new(true),
                 input: RefCell::default(),
                 candidates: RefCell::new(None),
                 listing: RefCell::new(None),
@@ -253,6 +255,7 @@ impl TextService_Impl {
     fn drive(&self, context: &ITfContext, operate: impl FnOnce(&mut Engine) -> ProcessResult) -> bool {
         let mut engine = self.state.get().engine.borrow_mut();
         let previous = engine.mode();
+        engine.set_learning(self.state.get().learning.get());
         let result = operate(&mut engine);
         self.adopt_settings(&mut engine);
         let snapshot = engine.snapshot();
@@ -293,8 +296,13 @@ impl TextService_Impl {
     }
 
     fn inspect(&self, cookie: u32, context: &ITfContext, chip: bool) -> Result<()> {
-        let allowed = selection(cookie, context).is_some_and(|range| !scope::conceals(cookie, context, &range));
-        *self.state.get().allowed_context.borrow_mut() = allowed.then(|| context.clone());
+        let state = self.state.get();
+        let scopes = selection(cookie, context).map(|range| scope::scopes(cookie, context, &range).unwrap_or_default());
+        let allowed = scopes.as_ref().is_some_and(|scopes| !scope::is_secret(scopes));
+        state
+            .learning
+            .set(!scopes.is_some_and(|scopes| scope::is_private(&scopes)));
+        *state.allowed_context.borrow_mut() = allowed.then(|| context.clone());
         if chip && self.accepts_keys(Some(context)) {
             self.show_chip(cookie, context)
         } else {
@@ -540,7 +548,7 @@ mod tests {
         UI::{
             Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_KANJI},
             TextServices::{
-                IS_DEFAULT, IS_NUMERIC_PIN, IS_PASSWORD, ITextStoreACP, InputScope, TF_CLUIE_SELECTION,
+                IS_DEFAULT, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE, ITextStoreACP, InputScope, TF_CLUIE_SELECTION,
                 TF_CLUIE_STRING, TF_POPF_ALL,
             },
         },
@@ -817,6 +825,17 @@ mod tests {
         assert!(plain.would_take(VK_KANJI));
         assert!(plain.takes(VK_KANJI));
         assert_eq!(plain.host.service.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn a_private_field_takes_keys_and_learns_nothing() {
+        let field = Field::new(&[IS_DEFAULT, IS_PRIVATE]);
+        let learning = || field.host.service.state.get().learning.get();
+        assert!(field.would_take(VK_KANJI));
+        assert!(!learning());
+        field.set_scopes(&[IS_DEFAULT]);
+        assert!(field.takes(VK_KANJI));
+        assert!(learning());
     }
 
     #[test]

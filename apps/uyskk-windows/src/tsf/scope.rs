@@ -5,7 +5,7 @@ use windows::{
         System::Com::CoTaskMemFree,
         UI::TextServices::{
             GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN, IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN,
-            IS_PASSWORD, ITfContext, ITfInputScope, ITfRange, InputScope,
+            IS_PASSWORD, IS_PRIVATE, ITfContext, ITfInputScope, ITfRange, InputScope,
         },
     },
     core::{IUnknown, Interface},
@@ -23,11 +23,11 @@ pub fn is_secret(scopes: &[InputScope]) -> bool {
     scopes.iter().any(|scope| SECRET.contains(scope))
 }
 
-pub fn conceals(cookie: u32, context: &ITfContext, range: &ITfRange) -> bool {
-    scopes(cookie, context, range).is_some_and(|scopes| is_secret(&scopes))
+pub fn is_private(scopes: &[InputScope]) -> bool {
+    scopes.contains(&IS_PRIVATE)
 }
 
-fn scopes(cookie: u32, context: &ITfContext, range: &ITfRange) -> Option<Vec<InputScope>> {
+pub fn scopes(cookie: u32, context: &ITfContext, range: &ITfRange) -> Option<Vec<InputScope>> {
     unsafe {
         let value = context
             .GetAppProperty(&GUID_PROP_INPUTSCOPE)
@@ -59,5 +59,12 @@ mod tests {
         assert!(is_secret(&[IS_DEFAULT, IS_NUMERIC_PIN]));
         assert!(!is_secret(&[IS_DEFAULT, IS_URL]));
         assert!(!is_secret(&[]));
+        assert!(!is_secret(&[IS_PRIVATE]));
+    }
+
+    #[test]
+    fn private_input_is_not_secret_but_is_told_apart() {
+        assert!(is_private(&[IS_DEFAULT, IS_PRIVATE]));
+        assert!(!is_private(&[IS_PASSWORD]));
     }
 }

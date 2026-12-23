@@ -149,6 +149,10 @@ impl Session {
         self.engine.mode()
     }
 
+    pub fn set_learning(&mut self, learning: bool) {
+        self.engine.set_learning(learning);
+    }
+
     /// Select a mode, which discards what is being composed.
     pub fn set_mode(&mut self, mode: InputMode) {
         self.engine.set_mode(mode);

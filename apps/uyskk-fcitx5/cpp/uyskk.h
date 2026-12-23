@@ -70,4 +70,5 @@ UyskkText uyskk_mode_name(size_t mode);
 size_t uyskk_session_mode(const UyskkSession *session);
 // Discards what is being composed.
 void uyskk_session_set_mode(UyskkSession *session, size_t mode);
+void uyskk_session_set_learning(UyskkSession *session, bool learning);
 }

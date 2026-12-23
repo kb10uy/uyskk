@@ -248,6 +248,7 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `Cancel` returns to ▽. The okurigana joins the reading.
 - `Commit` and `Enter` commit the candidate with its okurigana.
 - Every commit of a candidate tells the dictionary to learn it for the key that was looked up. A failure is reported with the result and does not stop the commit. Leaving ▼ without a commit learns nothing.
+- A frontend turns learning off with `set_learning` where what is typed is private. The engine then converts as usual and tells the dictionary nothing: a commit learns nothing, a registered word is committed without being learned, and `Y` after `PurgeCandidate` forgets nothing.
 - `Backspace` commits the candidate without its last character.
 - `PurgeCandidate` asks whether to delete the candidate, showing `[削除?(Y/n)]` after it. `Y` tells the dictionary to forget it and returns to ▽ with the okurigana joined. Any other key returns to ▼ and does nothing else. A candidate that another dictionary also offers comes back at the next lookup, without the place that learning gave it.
 - A mode change commits the candidate and switches.

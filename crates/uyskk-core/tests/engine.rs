@@ -970,6 +970,25 @@ fn learns_nothing_without_a_commit_from_selection() {
 }
 
 #[test]
+fn tells_the_dictionary_nothing_while_learning_is_off() {
+    let rows = [
+        ("K a n j i SPC SPC C-j", "感じ"),
+        ("H o g e SPC h o g e RET", "ほげ"),
+        ("K a n j i SPC SPC X Y C-j", "かんじ"),
+    ];
+    for (keys, committed) in rows {
+        let dictionary = Arc::new(Learning::default());
+        let mut engine = engine_with(dictionary.clone());
+        engine.set_learning(false);
+        assert_eq!(feed(&mut engine, keys), committed, "{keys}");
+        assert!(dictionary.learned.lock().unwrap().is_empty(), "{keys}");
+        engine.set_learning(true);
+        feed(&mut engine, "K a n j i SPC C-j");
+        assert_eq!(*dictionary.learned.lock().unwrap(), ["かんじ 漢字"], "{keys}");
+    }
+}
+
+#[test]
 fn learns_the_registered_word_for_the_key_that_started_it() {
     let rows: &[(&str, &[&str])] = &[
         ("H o g e SPC h o g e RET", &["ほげ ほげ"]),

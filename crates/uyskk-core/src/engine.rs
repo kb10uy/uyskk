@@ -279,6 +279,7 @@ pub struct Engine {
     pending: String,
     registrations: Vec<Registration>,
     completion: Option<Completion>,
+    learning: bool,
 }
 
 fn completes(function: Function) -> bool {
@@ -298,7 +299,12 @@ impl Engine {
             pending: String::new(),
             registrations: Vec::new(),
             completion: None,
+            learning: true,
         }
+    }
+
+    pub fn set_learning(&mut self, learning: bool) {
+        self.learning = learning;
     }
 
     pub fn would_consume(&self, key: &KeyEvent) -> bool {
@@ -725,7 +731,9 @@ impl Engine {
             return;
         }
         let candidate = &selecting.candidates[selecting.index];
-        if let Err(error) = self.dictionary.forget(&selecting.source.key(), candidate) {
+        if self.learning
+            && let Err(error) = self.dictionary.forget(&selecting.source.key(), candidate)
+        {
             result.error = Some(error);
         }
         self.state = State::Composing(selecting.source.unmarked());
@@ -808,7 +816,9 @@ impl Engine {
 
     fn learn(&self, selecting: &Selecting, result: &mut ProcessResult) {
         let candidate = &selecting.candidates[selecting.index];
-        if let Err(error) = self.dictionary.learn(&selecting.source.key(), candidate) {
+        if self.learning
+            && let Err(error) = self.dictionary.learn(&selecting.source.key(), candidate)
+        {
             result.error = Some(error);
         }
     }
@@ -976,7 +986,9 @@ impl Engine {
             source: Some(registration.text.clone()),
             ..Candidate::new(registration.text)
         };
-        if let Err(error) = self.dictionary.learn(&key, &candidate) {
+        if self.learning
+            && let Err(error) = self.dictionary.learn(&key, &candidate)
+        {
             result.error = Some(error);
         }
         let generated = (numeric_key(key.stem).0 != key.stem)

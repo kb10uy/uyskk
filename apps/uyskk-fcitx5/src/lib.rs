@@ -317,6 +317,14 @@ pub unsafe extern "C" fn uyskk_session_set_mode(session: *mut Session, mode: usi
 ///
 /// `session` comes from `uyskk_session_new` and has not been freed.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_set_learning(session: *mut Session, learning: bool) {
+    unsafe { &mut *session }.set_learning(learning);
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_reload(session: *mut Session) {
     let session = unsafe { &mut *session };
     guard((), || session.reload());

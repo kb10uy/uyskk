@@ -55,6 +55,7 @@ public:
     size_t mode() const { return uyskk_session_mode(session_.get()); }
 
     bool key(const fcitx::Key &key) {
+        followCapabilities();
         const auto unicode = fcitx::Key::keySymToUnicode(key.sym());
         const auto states = key.states().toInteger();
         if (uyskk_session_pastes(session_.get(), key.sym(), unicode, states)) {
@@ -64,7 +65,10 @@ public:
         return updateIf(uyskk_session_key(session_.get(), key.sym(), unicode, states));
     }
 
-    void select(size_t row) { updateIf(uyskk_session_select(session_.get(), row)); }
+    void select(size_t row) {
+        followCapabilities();
+        updateIf(uyskk_session_select(session_.get(), row));
+    }
 
     void turnPage(bool forward) { updateIf(uyskk_session_turn_page(session_.get(), forward)); }
 
@@ -84,6 +88,11 @@ public:
     }
 
 private:
+    void followCapabilities() {
+        const auto secret = context_->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+        uyskk_session_set_learning(session_.get(), !secret);
+    }
+
     // Empty as well if the clipboard addon of Fcitx is not there.
     std::string clipboard() const {
         auto *addon = instance_->addonManager().addon("clipboard", true);

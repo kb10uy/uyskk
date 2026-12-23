@@ -258,6 +258,8 @@ The service takes no key, the 半角/全角 key included, where the application 
   - An application may refuse a session that runs at once. The service then passes keys through until an inspection confirms that the focused context accepts input. A change of scope within an already inspected context still requires another successful inspection.
 - The mode chip does not appear there. The tray indicator keeps showing the input mode, which comes back as it was elsewhere.
 
+Where the input scope of the context is `IS_PRIVATE`, as in the private windows of a browser, the service takes keys and converts as usual, and the engine learns nothing: no candidate, no registered word, and no deletion reaches the personal dictionary. The readings still go to the server for the lookups, which keeps none of them. The scope is read in the same sessions as above.
+
 The scope is tested against the thread manager of the system, with a test text store in place of the application.
 
 #### Windows drawn by the frontend
@@ -355,6 +357,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - `cargo build` makes the whole addon. The build script compiles the C++ code against the Fcitx 5 that `pkg-config` finds, and the `cdylib` is the library that Fcitx loads. On other systems than Linux the crate is empty.
 - A panic is caught before it reaches C++, where it would abort Fcitx, and the session it happened in is reset.
 - Each input context has its own engine, which starts in hiragana mode and keeps its input mode while the context exists. The shelf is shared.
+- An input context with the `Password` or `Sensitive` capability converts as usual and learns nothing, as with `IS_PRIVATE` on Windows. The addon reads the capabilities at every key and click. Fcitx keeps input methods away from password fields unless its setting allows them there, so this is mostly about `Sensitive`.
 - Keys are read as they come from the keyboard layout, before Fcitx normalizes them. A key with Super, Hyper, or Meta is never consumed.
 - The preedit is drawn by the application if it can, and by the input panel of Fcitx otherwise. It is discarded when the application resets the context or the focus leaves.
 - The candidate list is that of Fcitx, so its theme and font apply. The addon gives it one page at a time as the engine divides it, with the labels, the annotations, and the position of the selected candidate among all candidates above the rows. It asks for a vertical list whatever the setting of Fcitx, since annotations make rows long.
