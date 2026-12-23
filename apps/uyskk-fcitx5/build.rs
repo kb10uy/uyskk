@@ -11,8 +11,18 @@ fn main() {
         .probe("Fcitx5Module")
         .unwrap();
 
+    // A debug and a release build can be loaded by the same Fcitx, where names have to be unique.
+    let name = if env::var("PROFILE").as_deref() == Ok("release") {
+        "\"uyskk\""
+    } else {
+        "\"uyskk-dev\""
+    };
     let mut build = cc::Build::new();
-    build.cpp(true).std("c++20").includes(&fcitx.include_paths);
+    build
+        .cpp(true)
+        .std("c++20")
+        .define("UYSKK_NAME", name)
+        .includes(&fcitx.include_paths);
     build.clone().file("cpp/addon.cpp").compile("uyskk_addon");
     // Only the tests link this one, with an attribute in `src/tests.rs`.
     build

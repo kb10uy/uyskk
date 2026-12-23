@@ -270,7 +270,7 @@ public:
         manager.registerAction(&reload_);
         menu_.addAction(&reload_);
         setMenu(&menu_);
-        manager.registerAction("uyskk-mode", this);
+        manager.registerAction(UYSKK_NAME "-mode", this);
     }
 
     std::string shortText(fcitx::InputContext *context) const override {
@@ -294,7 +294,7 @@ public:
               return new Session(instance, &context, shelf_.get());
           }),
           status_(sessions_, instance->userInterfaceManager()) {
-        instance->inputContextManager().registerProperty("uyskkSession", &sessions_);
+        instance->inputContextManager().registerProperty(UYSKK_NAME "-session", &sessions_);
     }
 
     void activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
