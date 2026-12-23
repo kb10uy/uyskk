@@ -36,24 +36,34 @@ impl ServerDictionary {
         }
     }
 
-    pub fn refresh(&self) {
-        let Ok(name) = &self.name else {
-            return;
-        };
-        let link = &mut *self.link();
-        if let Some(client) = &mut link.client {
-            match client.request(&Request::Settings, REQUEST_TIMEOUT) {
-                Ok(Response::Settings(settings)) => link.settings = Some(settings),
-                _ => link.client = None,
+    pub fn refresh(&self) -> Result<(), DictionaryError> {
+        let name = self.name.as_ref().map_err(Clone::clone)?;
+        let mut link = self.link();
+        if let Some(existing) = &mut link.client {
+            match existing.request(&Request::Settings, REQUEST_TIMEOUT) {
+                Ok(Response::Settings(settings)) => {
+                    link.settings = Some(settings);
+                    return Ok(());
+                }
+                Ok(Response::Error(message)) => return Err(DictionaryError::new(message)),
+                Ok(_) => {
+                    link.client = None;
+                    return Err(DictionaryError::new("dictionary server: unexpected response"));
+                }
+                Err(error) => {
+                    link.client = None;
+                    if error.kind() == ErrorKind::TimedOut {
+                        return Err(failure(error));
+                    }
+                }
             }
         }
-        let _ = client(name, link);
+        client(name, &mut link).map(|_| ()).map_err(failure)
     }
 
     pub fn reload(&self) -> Result<(), DictionaryError> {
         self.change(Request::Reload)?;
-        self.refresh();
-        Ok(())
+        self.refresh()
     }
 
     pub fn take_settings(&self) -> Option<FrontendSettings> {
@@ -264,15 +274,15 @@ mod tests {
     fn asks_for_the_settings_again_and_hands_them_over_once() {
         let name = unique_name();
         let dictionary = ServerDictionary::named(Ok(name.clone()));
-        dictionary.refresh();
+        assert!(dictionary.refresh().is_err());
         assert_eq!(dictionary.take_settings(), None);
         let server = serve(&name, &[1, 0], |_| Response::Done);
-        dictionary.refresh();
+        dictionary.refresh().unwrap();
         assert_eq!(dictionary.take_settings(), Some(settings()));
         assert_eq!(dictionary.take_settings(), None);
-        dictionary.refresh();
+        dictionary.refresh().unwrap();
         assert_eq!(dictionary.take_settings(), Some(settings()));
-        dictionary.refresh();
+        dictionary.refresh().unwrap();
         assert_eq!(dictionary.take_settings(), Some(settings()));
         server.join().unwrap();
     }
@@ -287,6 +297,15 @@ mod tests {
         let dictionary = ServerDictionary::named(Ok(name));
         assert_eq!(dictionary.reload(), Ok(()));
         assert_eq!(dictionary.take_settings(), Some(settings()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_a_disconnect_after_reload_before_settings_arrive() {
+        let name = unique_name();
+        let server = serve(&name, &[1], |_| Response::Done);
+        let dictionary = ServerDictionary::named(Ok(name));
+        assert!(dictionary.reload().is_err());
         server.join().unwrap();
     }
 
