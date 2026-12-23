@@ -112,9 +112,9 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
-- The keymap and the romaji table travel as the changes that `config.toml` makes, in its own words: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration once when it starts, only to find out whether an engine can follow it.
+- The keymap and the romaji table travel as the changes that `config.toml` makes, in its own words: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
 - A frontend older than the server may not know a function or a key that the server accepted. It logs that and keeps the configuration it has, the candidate list included.
-- Reloading will be a new kind.
+- A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server a reading of its files and gives the client nothing.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
 
@@ -124,7 +124,15 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 
 The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
 
-The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` next and then accepts connections while the dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long. The server reads the configuration only when it starts.
+The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` and the personal dictionary next, and then accepts connections while the other dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long.
+
+The server reads the configuration when it starts and when a client asks it to.
+
+- Reading it again works as the start does. The new settings are answered from then on, and the dictionaries are replaced by ones that are loading, so lookups wait again until they are loaded.
+- The personal dictionary is not read again. It stays as it is in memory, with what it has not saved yet, and goes on top of the new dictionaries. A file that was edited by hand is overwritten by the next save, as before.
+- When the configuration names another personal dictionary, that one is opened and learns from then on. The one before it keeps what it learned and still saves it. A personal dictionary that could not be read is tried again.
+- A `config.toml` that is malformed when it is read again changes nothing. The server answers with the reason and keeps the settings and the dictionaries it has. If it started with a malformed one, it keeps refusing until a reading succeeds.
+- Readings happen one at a time, so the last one to start is the one that stays.
 
 What goes wrong in the server is written to a log file, `server.log` in `%LOCALAPPDATA%\uySKK\` on Windows and in `$XDG_CACHE_HOME/uySKK/` elsewhere, and to standard error. A development build writes `server-dev.log`. Each start keeps the log of the start before it as `server.old.log` and begins a new one. Lines have no time, so the file times are all there is.
 
@@ -133,7 +141,9 @@ What goes wrong in the server is written to a log file, `server.log` in `%LOCALA
 - A malformed `config.toml` makes the server refuse every lookup and learning request with the parse error, which the frontend shows. Serving without dictionaries would offer a registration for every word, and learning would go to the default file whatever the configuration meant to name. The settings of the frontend are the defaults then.
 - A keymap or a romaji table that an engine cannot follow is malformed in the same way: an unknown function, a key token that does not parse, a key given to two functions, or a rule without an input.
 
-A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to, and a restarted server brings new ones with the next connection. The text service connects when it is activated and when a context or the thread gains focus, if it is not connected, and otherwise with the first lookup. Until the settings arrive it uses the defaults. It applies them to the engine between keys, without resetting it.
+A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to. The text service asks again when it is activated and whenever a context or the thread gains focus, connecting first if it is not connected, so every application follows a configuration that was read again or a server that was restarted by the time it is typed into. A connection is also made with the first lookup. Until the settings arrive the service uses the defaults. It applies them to the engine between keys, without resetting it.
+
+The text service that asks for a reload asks for the settings right after it, and shows a notice that says the configuration was read again, or why it was not.
 
 The server has no request to stop it, since any client could send one. The deploy script stops the process. Stopping will need care once the server writes a personal dictionary.
 
@@ -248,13 +258,13 @@ The mode chip appears beside the caret.
 - It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session. The chip is not shown when the application does not report it.
 - It is not animated and passes mouse input through to the application.
 
-A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. It takes the place of the chip, and disappears after five seconds or on the next key. It is not shown when the application does not report the caret position. Errors are shown as the server or the OS words them.
+A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way. It takes the place of the chip, and disappears after five seconds or on the next key. It is not shown when the application does not report the caret position. Errors are shown as the server or the OS words them.
 
 The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
 
 - The icon is the glyph in one color, black or white to match the taskbar. Full-width ASCII and direct mode differ only in glyph width.
 - Icons are drawn at run time with DirectWrite, sharing code with the chip, in a semibold weight at the size of a small icon. If they are illegible at 100% scale, hand-tuned icon files replace them. The profile icon is a static resource.
-- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes, which the service shows itself as a popup menu.
+- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes and, below them, the reload of the configuration. The service shows it itself as a popup menu.
 - The tooltip reads `uySKK - ` followed by the mode name.
 
 The frontend mirrors the input mode in the TSF compartments and applies changes that the OS makes to them.

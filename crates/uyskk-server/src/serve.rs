@@ -1,14 +1,18 @@
 use std::io::{self, Read, Write};
 
-use uyskk_core::{Candidate, Dictionary, DictionaryError};
+use uyskk_core::{Candidate, Dictionary};
 use uyskk_protocol::{FrontendSettings, Request, Response, VERSION, read_frame, write_frame};
 
-pub fn serve(
-    mut reader: impl Read,
-    mut writer: impl Write,
-    dictionary: &dyn Dictionary,
-    settings: &FrontendSettings,
-) -> io::Result<()> {
+pub trait Service {
+    fn dictionary(&self) -> &dyn Dictionary;
+
+    fn settings(&self) -> FrontendSettings;
+
+    fn reload(&self) -> Result<(), String>;
+}
+
+pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Service) -> io::Result<()> {
+    let dictionary = service.dictionary();
     let mut spoken = VERSION;
     loop {
         let response = match Request::decode(&read_frame(&mut reader)?)? {
@@ -22,13 +26,14 @@ pub fn serve(
             },
             Request::Learn { key, text } => done(dictionary.learn(&key.key(), &Candidate::new(text))),
             Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
-            Request::Settings => Response::Settings(settings.clone()),
+            Request::Settings => Response::Settings(service.settings()),
+            Request::Reload => done(service.reload()),
         };
         write_frame(&mut writer, &response.encode(spoken))?;
     }
 }
 
-fn done(result: Result<(), DictionaryError>) -> Response {
+fn done(result: Result<(), impl ToString>) -> Response {
     match result {
         Ok(()) => Response::Done,
         Err(error) => Response::Error(error.to_string()),
@@ -37,11 +42,9 @@ fn done(result: Result<(), DictionaryError>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::io::ErrorKind;
+    use std::{io::ErrorKind, sync::Mutex};
 
-    use std::sync::Mutex;
-
-    use uyskk_core::{LookupKey, MemoryDictionary};
+    use uyskk_core::{DictionaryError, LookupKey, MemoryDictionary};
     use uyskk_protocol::{Lookup, OkuriText, RomajiRule};
 
     use super::*;
@@ -119,13 +122,39 @@ mod tests {
         }
     }
 
+    struct Fixed<'a>(&'a dyn Dictionary, Mutex<Vec<Result<(), String>>>);
+
+    impl<'a> Fixed<'a> {
+        fn new(dictionary: &'a dyn Dictionary) -> Self {
+            Self(dictionary, Mutex::default())
+        }
+    }
+
+    impl Service for Fixed<'_> {
+        fn dictionary(&self) -> &dyn Dictionary {
+            self.0
+        }
+
+        fn settings(&self) -> FrontendSettings {
+            settings()
+        }
+
+        fn reload(&self) -> Result<(), String> {
+            self.1.lock().unwrap().pop().unwrap()
+        }
+    }
+
     fn answers(requests: &[Request], dictionary: &dyn Dictionary) -> (Vec<Response>, io::Error) {
+        answers_of(requests, &Fixed::new(dictionary))
+    }
+
+    fn answers_of(requests: &[Request], service: &Fixed<'_>) -> (Vec<Response>, io::Error) {
         let mut input = Vec::new();
         for request in requests {
             write_frame(&mut input, &request.encode()).unwrap();
         }
         let mut output = Vec::new();
-        let error = serve(input.as_slice(), &mut output, dictionary, &settings()).unwrap_err();
+        let error = serve(input.as_slice(), &mut output, service).unwrap_err();
         let mut reader = output.as_slice();
         let mut responses = Vec::new();
         while !reader.is_empty() {
@@ -171,13 +200,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_configuration_again_and_says_how_it_went() {
+        let dictionary = MemoryDictionary::new();
+        let service = Fixed::new(&dictionary);
+        *service.1.lock().unwrap() = vec![Err("config.toml: malformed".to_owned()), Ok(())];
+        let (responses, _) = answers_of(&[Request::Reload, Request::Reload], &service);
+        let failure = Response::Error("config.toml: malformed".to_owned());
+        assert_eq!(responses, [Response::Done, failure]);
+        assert!(service.1.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn answers_an_earlier_client_with_the_settings_it_knows() {
         let mut input = Vec::new();
         for request in [Request::Hello { version: 3 }, Request::Settings] {
             write_frame(&mut input, &request.encode()).unwrap();
         }
         let mut output = Vec::new();
-        serve(input.as_slice(), &mut output, &MemoryDictionary::new(), &settings()).unwrap_err();
+        let dictionary = MemoryDictionary::new();
+        serve(input.as_slice(), &mut output, &Fixed::new(&dictionary)).unwrap_err();
         let mut reader = output.as_slice();
         let hello = Response::Hello { version: 3 };
         assert_eq!(Response::decode(&read_frame(&mut reader).unwrap()).unwrap(), hello);
@@ -219,7 +260,8 @@ mod tests {
         write_frame(&mut input, &[0xff]).unwrap();
         write_frame(&mut input, &lookup("かんじ", None).encode()).unwrap();
         let mut output = Vec::new();
-        let error = serve(input.as_slice(), &mut output, &MemoryDictionary::new(), &settings()).unwrap_err();
+        let dictionary = MemoryDictionary::new();
+        let error = serve(input.as_slice(), &mut output, &Fixed::new(&dictionary)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(output.is_empty());
     }

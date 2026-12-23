@@ -6,7 +6,7 @@ use std::{
 
 use uyskk_core::{Candidate, CandidateList, Config, Function, KeyEvent, Keymap, LookupKey, Okuri, RomajiTable};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
@@ -14,6 +14,7 @@ const LOOKUP: u8 = 2;
 const LEARN: u8 = 3;
 const FORGET: u8 = 4;
 const SETTINGS: u8 = 5;
+const RELOAD: u8 = 6;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
@@ -126,6 +127,7 @@ pub enum Request {
     Learn { key: Lookup, text: String },
     Forget { key: Lookup, text: String },
     Settings,
+    Reload,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +268,7 @@ impl Request {
                 put_text(&mut body, text);
             }
             Self::Settings => body.push(SETTINGS),
+            Self::Reload => body.push(RELOAD),
         }
         body
     }
@@ -284,6 +287,7 @@ impl Request {
                 text: fields.text()?,
             },
             SETTINGS => Self::Settings,
+            RELOAD => Self::Reload,
             _ => return Err(invalid("unknown request")),
         };
         fields.finish(request)
@@ -478,6 +482,7 @@ mod tests {
                 text: "感じ".to_owned(),
             },
             Request::Settings,
+            Request::Reload,
         ];
         for request in requests {
             assert_eq!(Request::decode(&request.encode()).unwrap(), request);

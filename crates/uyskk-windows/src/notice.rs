@@ -25,6 +25,8 @@ const PADDING: (f32, f32) = (10.0, 6.0);
 const MAX_TEXT_WIDTH: f32 = 420.0;
 const DURATION_MILLISECONDS: u32 = 5000;
 
+pub const RELOADED: &str = "uySKK: 設定を再読み込みしました";
+
 pub fn text(error: &str) -> String {
     format!("uySKK: {}", error.lines().next().unwrap_or_default().trim_end())
 }

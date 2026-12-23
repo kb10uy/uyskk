@@ -36,10 +36,24 @@ impl ServerDictionary {
         }
     }
 
-    pub fn connect(&self) {
-        if let Ok(name) = &self.name {
-            let _ = client(name, &mut self.link());
+    pub fn refresh(&self) {
+        let Ok(name) = &self.name else {
+            return;
+        };
+        let link = &mut *self.link();
+        if let Some(client) = &mut link.client {
+            match client.request(&Request::Settings, REQUEST_TIMEOUT) {
+                Ok(Response::Settings(settings)) => link.settings = Some(settings),
+                _ => link.client = None,
+            }
         }
+        let _ = client(name, link);
+    }
+
+    pub fn reload(&self) -> Result<(), DictionaryError> {
+        self.change(Request::Reload)?;
+        self.refresh();
+        Ok(())
     }
 
     pub fn take_settings(&self) -> Option<FrontendSettings> {
@@ -172,6 +186,7 @@ mod tests {
             Request::Learn { key, text } => respond(&format!("{} {text}", key.stem)),
             Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
             Request::Settings => Response::Settings(settings()),
+            Request::Reload => respond("reload"),
         };
         write_frame(stream, &response.encode(VERSION))
     }
@@ -246,20 +261,41 @@ mod tests {
     }
 
     #[test]
-    fn hands_over_the_settings_once_for_every_connection() {
+    fn asks_for_the_settings_again_and_hands_them_over_once() {
         let name = unique_name();
         let dictionary = ServerDictionary::named(Ok(name.clone()));
-        dictionary.connect();
+        dictionary.refresh();
         assert_eq!(dictionary.take_settings(), None);
         let server = serve(&name, &[1, 0], |_| Response::Done);
-        dictionary.connect();
-        dictionary.connect();
+        dictionary.refresh();
         assert_eq!(dictionary.take_settings(), Some(settings()));
         assert_eq!(dictionary.take_settings(), None);
-        assert!(lookup(&dictionary, "a").is_err());
-        assert_eq!(dictionary.take_settings(), None);
-        dictionary.connect();
+        dictionary.refresh();
         assert_eq!(dictionary.take_settings(), Some(settings()));
+        dictionary.refresh();
+        assert_eq!(dictionary.take_settings(), Some(settings()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn has_the_server_read_its_configuration_again_and_takes_the_settings() {
+        let name = unique_name();
+        let server = serve(&name, &[2], |request| {
+            assert_eq!(request, "reload");
+            Response::Done
+        });
+        let dictionary = ServerDictionary::named(Ok(name));
+        assert_eq!(dictionary.reload(), Ok(()));
+        assert_eq!(dictionary.take_settings(), Some(settings()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn reports_why_the_configuration_could_not_be_read_again() {
+        let name = unique_name();
+        let server = serve(&name, &[1], |_| Response::Error("config.toml: malformed".to_owned()));
+        let dictionary = ServerDictionary::named(Ok(name));
+        assert_eq!(dictionary.reload(), Err(DictionaryError::new("config.toml: malformed")));
         server.join().unwrap();
     }
 

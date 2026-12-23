@@ -5,6 +5,7 @@ mod learning;
 mod log;
 mod serve;
 mod settings;
+mod shelf;
 
 use std::process::ExitCode;
 
@@ -14,12 +15,7 @@ fn run() -> std::io::Result<std::convert::Infallible> {
 
     use uyskk_protocol::pipe::{self, Listener};
 
-    use uyskk_dictionary::DictionaryStack;
-
-    use crate::{
-        learning::{Loading, Refusing},
-        settings::{Directories, Settings},
-    };
+    use crate::{settings::Directories, shelf::Shelf};
 
     const LOG: &str = if cfg!(debug_assertions) {
         "server-dev.log"
@@ -34,34 +30,12 @@ fn run() -> std::io::Result<std::convert::Infallible> {
         Listener::bind(&name).map_err(|error| io::Error::new(error.kind(), format!("{name}: {error}")))?;
     let directories = Directories::find()?;
     log::open(&directories.cache.join(LOG));
-    let settings = Settings::load(&directories.config).map_err(|error| {
-        let reason = format!("{}: {error}", directories.config.join("config.toml").display());
-        log::report(reason.clone());
-        reason
-    });
-    let frontend = match &settings {
-        Ok(settings) => settings.frontend(),
-        Err(_) => Settings::default().frontend(),
-    };
-    let frontend = Arc::new(frontend);
-    let dictionaries = Arc::new(Loading::default());
-    let loading = Arc::clone(&dictionaries);
-    thread::spawn(move || {
-        loading.finish(match settings {
-            Ok(settings) => learning::open(&settings, &directories, SAVE_DELAY, log::report),
-            Err(reason) => {
-                let mut refusing = DictionaryStack::default();
-                refusing.push(Refusing(reason));
-                refusing
-            }
-        });
-    });
+    let shelf = Arc::new(Shelf::open(directories, SAVE_DELAY, log::report));
     loop {
         let stream = listener.accept()?;
-        let dictionaries = Arc::clone(&dictionaries);
-        let frontend = Arc::clone(&frontend);
+        let shelf = Arc::clone(&shelf);
         thread::spawn(move || {
-            let _ = serve::serve(&stream, &stream, &*dictionaries, &frontend);
+            let _ = serve::serve(&stream, &stream, &*shelf);
         });
     }
 }

@@ -102,6 +102,7 @@ enum Edit {
     Inspect {
         chip: bool,
     },
+    Notify(String),
 }
 
 #[implement(
@@ -158,11 +159,32 @@ impl TextService_Impl {
 
     fn shows_chip_on_focus(&self) -> bool {
         let state = self.state.get();
-        state.dictionary.connect();
+        state.dictionary.refresh();
         if let Ok(mut engine) = state.engine.try_borrow_mut() {
             self.adopt_settings(&mut engine);
         }
         state.chip_on_focus.get()
+    }
+
+    pub fn reload(&self) {
+        let state = self.state.get();
+        let reloaded = state.dictionary.reload();
+        if let Ok(mut engine) = state.engine.try_borrow_mut() {
+            self.adopt_settings(&mut engine);
+        }
+        let text = match reloaded {
+            Ok(()) => notice::RELOADED.to_owned(),
+            Err(error) => {
+                log(&format!("reloading failed: {error}"));
+                server::ensure_running();
+                notice::text(&error.to_string())
+            }
+        };
+        if let Some(context) = self.focused_context()
+            && let Err(error) = self.request(&context, Edit::Notify(text), TF_ES_READ)
+        {
+            log(&format!("showing a notice failed: {error}"));
+        }
     }
 
     fn activation<T>(&self, read: impl FnOnce(&Activation) -> T) -> Result<T> {
@@ -893,6 +915,7 @@ impl ITfEditSession_Impl for Session_Impl {
                 Edit::Reposition => self.service.reposition_candidates(cookie, context),
                 Edit::Present => self.service.present_candidates(cookie, context),
                 Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
+                Edit::Notify(text) => self.service.show_notice(cookie, context, text),
             };
             result.inspect_err(|error| log(&format!("edit session failed: {error}")))
         })

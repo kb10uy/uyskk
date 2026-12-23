@@ -1,5 +1,6 @@
 use std::{
     io,
+    path::Path,
     sync::{
         Arc, OnceLock,
         mpsc::{self, Receiver, Sender},
@@ -11,27 +12,22 @@ use std::{
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_dictionary::{DictionaryStack, PersonalDictionary};
 
-use crate::settings::{Directories, Settings};
-
-/// Open the configured dictionaries with the personal dictionary on top.
-pub fn open(settings: &Settings, directories: &Directories, save_delay: Duration, warn: fn(String)) -> DictionaryStack {
-    let mut dictionaries = settings.open_dictionaries(&directories.config, warn);
-    let path = settings.personal_path(directories);
-    let opened = PersonalDictionary::open(&path, |line, reason| {
+pub fn open_personal(path: &Path, save_delay: Duration, warn: fn(String)) -> Result<Learner, String> {
+    let opened = PersonalDictionary::open(path, |line, reason| {
         warn(format!("{}:{line}: {reason}", path.display()));
     });
     match opened {
         Ok(dictionary) => {
+            let path = path.to_owned();
             let report = move |error| warn(format!("{}: {error}", path.display()));
-            dictionaries.push(Learner::start(dictionary, save_delay, report));
+            Ok(Learner::start(dictionary, save_delay, report))
         }
         Err(error) => {
             let reason = format!("{}: {error}", path.display());
             warn(reason.clone());
-            dictionaries.push(Unavailable(reason));
+            Err(reason)
         }
     }
-    dictionaries
 }
 
 #[derive(Default)]
@@ -140,12 +136,7 @@ impl Dictionary for Refusing {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        env, fs,
-        path::{Path, PathBuf},
-        process,
-        time::Instant,
-    };
+    use std::{env, fs, path::PathBuf, process, time::Instant};
 
     use super::*;
 
@@ -208,60 +199,6 @@ mod tests {
     fn texts(dictionary: &impl Dictionary, stem: &str) -> Vec<String> {
         let candidates = dictionary.lookup(&key(stem)).unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
-    }
-
-    #[test]
-    fn what_was_learned_comes_first_after_a_restart() {
-        let directory = scratch("restart");
-        let directories = Directories {
-            config: directory.join("config"),
-            data: directory.join("data"),
-            cache: directory.join("cache"),
-        };
-        fs::create_dir_all(&directories.config).unwrap();
-        fs::write(directories.config.join("base.dic"), "かんじ /漢字;文字/幹事/感じ/\n").unwrap();
-        fs::write(
-            directories.config.join("config.toml"),
-            "[[dictionaries]]\npath = \"base.dic\"\n",
-        )
-        .unwrap();
-        let settings = Settings::load(&directories.config).unwrap();
-
-        let dictionaries = open(&settings, &directories, LONG, |warning| panic!("{warning}"));
-        assert_eq!(texts(&dictionaries, "かんじ"), ["漢字", "幹事", "感じ"]);
-        dictionaries.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
-        dictionaries.learn(&key("とうろく"), &Candidate::new("登録")).unwrap();
-        dictionaries.learn(&key("かんじ"), &Candidate::new("監事")).unwrap();
-        dictionaries.forget(&key("かんじ"), &Candidate::new("監事")).unwrap();
-        dictionaries.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
-        assert_eq!(texts(&dictionaries, "かんじ"), ["感じ", "漢字", "幹事"]);
-        drop(dictionaries);
-        wait_for(&directories.data.join("personal.dic"));
-
-        let dictionaries = open(&settings, &directories, LONG, |warning| panic!("{warning}"));
-        assert_eq!(texts(&dictionaries, "かんじ"), ["感じ", "漢字", "幹事"]);
-        assert_eq!(texts(&dictionaries, "とうろく"), ["登録"]);
-        let annotated = dictionaries.lookup(&key("かんじ")).unwrap();
-        assert_eq!(annotated[1].annotation.as_deref(), Some("文字"));
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn a_personal_dictionary_that_cannot_be_read_is_left_alone() {
-        let directory = scratch("broken");
-        let directories = Directories {
-            config: directory.clone(),
-            data: directory.clone(),
-            cache: directory.clone(),
-        };
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("personal.dic"), [b'a', 0x80, 0x80]).unwrap();
-        let dictionaries = open(&Settings::default(), &directories, LONG, |_| {});
-        assert!(dictionaries.learn(&key("かんじ"), &Candidate::new("漢字")).is_err());
-        assert_eq!(texts(&dictionaries, "かんじ"), [""; 0]);
-        drop(dictionaries);
-        assert_eq!(fs::read(directory.join("personal.dic")).unwrap(), [b'a', 0x80, 0x80]);
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

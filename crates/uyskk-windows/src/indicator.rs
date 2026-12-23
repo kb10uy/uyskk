@@ -14,12 +14,13 @@ use windows::{
                 TfLBIClick,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON, MF_CHECKED, MF_STRING,
-                MF_UNCHECKED, SM_CXSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_VERTICAL, TPMPARAMS, TrackPopupMenuEx,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetSystemMetrics, HICON, MF_CHECKED, MF_SEPARATOR,
+                MF_STRING, MF_UNCHECKED, SM_CXSMICON, TPM_NONOTIFY, TPM_RETURNCMD, TPM_VERTICAL, TPMPARAMS,
+                TrackPopupMenuEx,
             },
         },
     },
-    core::{BOOL, BSTR, ComObject, Error, GUID, HSTRING, IUnknown, Interface, Ref, Result, implement},
+    core::{BOOL, BSTR, ComObject, Error, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement},
 };
 
 use crate::{
@@ -34,6 +35,8 @@ use crate::{
 
 const NAME: &str = "uySKK";
 const SINK_COOKIE: u32 = 1;
+const RELOAD: usize = MODES.len() + 1;
+const RELOAD_LABEL: &str = "設定を再読み込み";
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
 
@@ -89,10 +92,13 @@ impl Indicator_Impl {
         });
         let chosen = unsafe {
             let menu = CreatePopupMenu()?;
-            let filled = MODES.into_iter().enumerate().try_for_each(|(index, mode)| {
+            let modes = MODES.into_iter().enumerate().try_for_each(|(index, mode)| {
                 let checked = if mode == current { MF_CHECKED } else { MF_UNCHECKED };
                 AppendMenuW(menu, MF_STRING | checked, index + 1, &HSTRING::from(mode::name(mode)))
             });
+            let filled = modes
+                .and_then(|()| AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()))
+                .and_then(|()| AppendMenuW(menu, MF_STRING, RELOAD, &HSTRING::from(RELOAD_LABEL)));
             let chosen = filled.map(|()| {
                 TrackPopupMenuEx(
                     menu,
@@ -162,7 +168,9 @@ impl ITfLangBarItemButton_Impl for Indicator_Impl {
 
     fn OnMenuSelect(&self, id: u32) -> Result<()> {
         guard(|| {
-            if let Some(mode) = (id as usize).checked_sub(1).and_then(|index| MODES.get(index)) {
+            if id as usize == RELOAD {
+                self.service()?.reload();
+            } else if let Some(mode) = (id as usize).checked_sub(1).and_then(|index| MODES.get(index)) {
                 self.service()?.switch_mode(*mode, None);
             }
             Ok(())
