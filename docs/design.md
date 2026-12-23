@@ -210,6 +210,12 @@ The candidate window and the mode chip are popup windows that the DLL creates in
 
 The windows never take focus. They are placed from the text extent of the composition, follow layout changes, and flip above the text when there is no room below.
 
+An application may not report where its text is. The candidate window, the mode chip, and the notice then go to the top left corner of the client area of its top-level window.
+
+- That is the case when the extent cannot be read or is all zeros, and when the context has no selection for the caret.
+- `TF_E_NOLAYOUT` is not that case. It says that the layout is not ready and that a layout change follows, as a browser answers right after the text changed. The candidate window then stays where it was, or stays hidden until the change, and the chip and the notice are not shown.
+- The window is that of the active view of the context, or the focused one of the thread when the view has none.
+
 Layout is a pure function from the candidates, their annotations, and the page to a display list, so it is tested without TSF. An example binary opens the windows with fixed data.
 
 An application that lists candidates itself gets them through `ITfCandidateListUIElement`, and the DLL is registered as `GUID_TFCAT_TIPCAP_UIELEMENTENABLED` so that such an application activates it.
@@ -255,10 +261,10 @@ The mode chip appears beside the caret.
 - Modes that consume keys are filled with the highlight color of the system, like the selected candidate. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
 - It sits below the left edge of the caret with a 4 DIP gap, or above when there is no room.
 - It appears on every mode change. It also appears when a context or the thread gains focus, unless `config.toml` turns that off.
-- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session. The chip is not shown when the application does not report it.
+- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session.
 - It is not animated and passes mouse input through to the application.
 
-A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way. It takes the place of the chip, and disappears after five seconds or on the next key. It is not shown when the application does not report the caret position. Errors are shown as the server or the OS words them.
+A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way. It takes the place of the chip, and disappears after five seconds or on the next key. Errors are shown as the server or the OS words them.
 
 The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
 

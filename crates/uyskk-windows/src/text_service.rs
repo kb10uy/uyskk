@@ -15,20 +15,23 @@ use windows::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             Variant::VARIANT,
         },
-        UI::TextServices::{
-            CLSID_TF_CategoryMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
-            GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_PROP_ATTRIBUTE,
-            IEnumTfDisplayAttributeInfo, ITfCandidateListUIElement, ITfCategoryMgr, ITfCompartmentEventSink,
-            ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
-            ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView, ITfDisplayAttributeInfo,
-            ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession,
-            ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr,
-            ITfLangBarItemButton, ITfLangBarItemMgr, ITfRange, ITfSource, ITfTextInputProcessor_Impl,
-            ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl,
-            ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
-            ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TF_AE_NONE, TF_ANCHOR_END, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
-            TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION,
-            TF_SELECTIONSTYLE, TfLayoutCode,
+        UI::{
+            Input::KeyboardAndMouse::GetFocus,
+            TextServices::{
+                CLSID_TF_CategoryMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
+                GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+                GUID_PROP_ATTRIBUTE, IEnumTfDisplayAttributeInfo, ITfCandidateListUIElement, ITfCategoryMgr,
+                ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr, ITfComposition,
+                ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextComposition, ITfContextView,
+                ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr,
+                ITfEditSession, ITfEditSession_Impl, ITfInsertAtSelection, ITfKeyEventSink, ITfKeyEventSink_Impl,
+                ITfKeystrokeMgr, ITfLangBarItemButton, ITfLangBarItemMgr, ITfRange, ITfSource,
+                ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextLayoutSink,
+                ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
+                ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TF_AE_NONE, TF_ANCHOR_END,
+                TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE,
+                TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TfLayoutCode,
+            },
         },
     },
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
@@ -47,7 +50,7 @@ use crate::{
     indicator::Indicator,
     key, log, mode,
     notice::{self, Notice},
-    scope, server,
+    placement, scope, server,
     thread_bound::ThreadBound,
     ui_element::CandidateListElement,
 };
@@ -277,7 +280,7 @@ impl TextService_Impl {
 
     fn show_chip(&self, cookie: u32, context: &ITfContext) -> Result<()> {
         let state = self.state.get();
-        let Some(caret) = caret_extent(cookie, context) else {
+        let Some(caret) = caret_anchor(cookie, context) else {
             self.hide_chip();
             return Ok(());
         };
@@ -299,7 +302,7 @@ impl TextService_Impl {
 
     fn show_notice(&self, cookie: u32, context: &ITfContext, text: &str) -> Result<()> {
         let state = self.state.get();
-        let Some(caret) = caret_extent(cookie, context) else {
+        let Some(caret) = caret_anchor(cookie, context) else {
             return Ok(());
         };
         self.hide_chip();
@@ -514,7 +517,7 @@ impl TextService_Impl {
         page: &Page,
     ) -> Result<()> {
         let state = self.state.get();
-        let anchor = text_extent(cookie, context, composition).ok();
+        let anchor = text_anchor(cookie, context, composition);
         self.hide_chip();
         if state.candidates.borrow().is_none() {
             let window = CandidateWindow::new(self.factories()?)?;
@@ -574,10 +577,10 @@ impl TextService_Impl {
         let Some(composition) = state.composition.borrow().clone() else {
             return Ok(());
         };
-        let anchor = text_extent(cookie, context, &composition)?;
-        match state.candidates.borrow().as_ref() {
-            Some(window) => window.reposition(anchor),
-            None => Ok(()),
+        let anchor = text_anchor(cookie, context, &composition);
+        match (state.candidates.borrow().as_ref(), anchor) {
+            (Some(window), Some(anchor)) => window.reposition(anchor),
+            _ => Ok(()),
         }
     }
 }
@@ -610,27 +613,27 @@ fn selection(cookie: u32, context: &ITfContext) -> Option<ITfRange> {
     }
 }
 
-fn caret_extent(cookie: u32, context: &ITfContext) -> Option<RECT> {
-    let range = selection(cookie, context)?;
+fn anchor(cookie: u32, context: &ITfContext, range: Option<ITfRange>) -> Option<RECT> {
     let mut extent = RECT::default();
     let mut clipped = BOOL::default();
-    unsafe {
-        let view = context.GetActiveView().ok()?;
-        view.GetTextExt(cookie, &range, &mut extent, &mut clipped).ok()?;
-    }
-    (extent != RECT::default()).then_some(extent)
-}
-
-fn text_extent(cookie: u32, context: &ITfContext, composition: &ITfComposition) -> Result<RECT> {
-    let mut extent = RECT::default();
-    let mut clipped = BOOL::default();
-    unsafe {
-        let range = composition.GetRange()?;
+    let read = range.ok_or(Error::from(E_UNEXPECTED)).and_then(|range| unsafe {
         context
             .GetActiveView()?
-            .GetTextExt(cookie, &range, &mut extent, &mut clipped)?;
-    }
-    Ok(extent)
+            .GetTextExt(cookie, &range, &mut extent, &mut clipped)
+    });
+    placement::anchor(read.map(|()| extent), || {
+        let window = unsafe { context.GetActiveView().and_then(|view| view.GetWnd()) };
+        let window = window.ok().filter(|window| !window.0.is_null());
+        placement::window_corner(window.unwrap_or_else(|| unsafe { GetFocus() }))
+    })
+}
+
+fn caret_anchor(cookie: u32, context: &ITfContext) -> Option<RECT> {
+    anchor(cookie, context, selection(cookie, context))
+}
+
+fn text_anchor(cookie: u32, context: &ITfContext, composition: &ITfComposition) -> Option<RECT> {
+    anchor(cookie, context, unsafe { composition.GetRange() }.ok())
 }
 
 impl ITfTextInputProcessor_Impl for TextService_Impl {
