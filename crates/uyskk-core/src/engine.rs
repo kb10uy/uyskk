@@ -390,7 +390,9 @@ impl Engine {
         if matches!(self.mode, InputMode::Direct | InputMode::FullwidthAscii) {
             let registering = !self.registrations.is_empty();
             return match (function, text) {
-                (Some(Function::Commit), _) => Dispatch::Run(Command::Function(Function::Commit)),
+                (Some(function @ (Function::Commit | Function::HiraganaMode)), _) => {
+                    Dispatch::Run(Command::Function(function))
+                }
                 (Some(function @ (Function::Enter | Function::Cancel | Function::Backspace | Function::Paste)), _)
                     if registering =>
                 {
@@ -401,6 +403,9 @@ impl Engine {
                         && (ch == ' ' || ch.is_ascii_graphic()) =>
                 {
                     Dispatch::Run(Command::Input { ch, point: false })
+                }
+                (Some(Function::DirectMode), _) if self.mode == InputMode::FullwidthAscii => {
+                    Dispatch::Run(Command::Function(Function::DirectMode))
                 }
                 _ if registering => Dispatch::Ignore,
                 _ => Dispatch::PassThrough,
@@ -450,6 +455,7 @@ impl Engine {
         match function {
             Function::ToggleKana
             | Function::ToggleHalfwidthKatakana
+            | Function::HiraganaMode
             | Function::DirectMode
             | Function::FullwidthAsciiMode
             | Function::Commit => true,
@@ -501,6 +507,12 @@ impl Engine {
                 } else {
                     self.commit(self.mode, result);
                     self.mode = target;
+                }
+            }
+            Function::HiraganaMode => {
+                if self.mode != InputMode::Hiragana {
+                    self.commit(self.mode, result);
+                    self.mode = InputMode::Hiragana;
                 }
             }
             Function::DirectMode => {

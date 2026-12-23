@@ -52,6 +52,7 @@ Tests and tools write key sequences as tokens separated by spaces.
 | `DEL` | Backspace |
 | `ESC` | Escape |
 | `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` | The key of that name |
+| `Henkan`, `Muhenkan` | The 変換 and 無変換 keys of a Japanese keyboard |
 | `C-`, `A-` prefixes | Ctrl, Alt |
 | `S-` prefix | Shift (named keys only) |
 
@@ -76,8 +77,8 @@ A command is either a keymap function or a text input. The state machine receive
 | Input mode | Consumed |
 | --- | --- |
 | Any, registering | Every key. Keys without a meaning are ignored |
-| Direct | Only keys bound to `Commit`, which switches to hiragana |
-| Full-width ASCII | Printable ASCII characters, Space, and keys bound to `Commit` |
+| Direct | Only keys bound to `Commit` or `HiraganaMode`, which switch to hiragana |
+| Full-width ASCII | Printable ASCII characters, Space, keys bound to `Commit` or `HiraganaMode`, and other keys bound to `DirectMode` |
 | Kana modes, composing | Every key. Keys without a meaning are ignored |
 | Kana modes, not composing | Character keys without Ctrl or Alt, and keys bound to a mode change or `Commit` |
 
@@ -98,6 +99,7 @@ Functions apply as follows.
 | --- | --- | --- |
 | `ToggleKana` | `q` | Always |
 | `ToggleHalfwidthKatakana` | `C-q` | Always |
+| `HiraganaMode` | None | Always |
 | `DirectMode` | `l` | Always |
 | `FullwidthAsciiMode` | `L` | Always |
 | `Commit` | `C-j` | Always |
@@ -112,6 +114,8 @@ Functions apply as follows.
 | `PreviousRow` | `Up` | In ▼ |
 | `NextPage` | `PageDown`, `Right` | In ▼ |
 | `PreviousPage` | `PageUp`, `Left` | In ▼ |
+
+`HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
 
 Written as text, a function has its name in snake case, such as `toggle_kana`. A keymap can take every key away from a function at once, which is how a configuration replaces the default keys.
 
@@ -140,7 +144,7 @@ Text input goes through the romaji converter and the result is committed. A conv
 - `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates a registration starts. If the lookup fails the state stays ▽. It does nothing while the reading is empty or an okurigana is unfinished.
 - `Commit` and `Enter` commit the reading as kana.
 - `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
-- `DirectMode` and `FullwidthAsciiMode` commit the reading and switch.
+- `DirectMode` and `FullwidthAsciiMode` commit the reading and switch. So does `HiraganaMode` from another kana mode.
 - `Cancel` discards the reading.
 - `Backspace` removes the last romaji character, then the last okurigana character, then the last reading character. With nothing left it returns to normal.
 

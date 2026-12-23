@@ -6,6 +6,7 @@ use crate::key::{Key, KeyEvent};
 pub enum Function {
     ToggleKana,
     ToggleHalfwidthKatakana,
+    HiraganaMode,
     DirectMode,
     FullwidthAsciiMode,
     Commit,
@@ -40,6 +41,7 @@ impl FromStr for Function {
         Ok(match name {
             "toggle_kana" => Self::ToggleKana,
             "toggle_halfwidth_katakana" => Self::ToggleHalfwidthKatakana,
+            "hiragana_mode" => Self::HiraganaMode,
             "direct_mode" => Self::DirectMode,
             "fullwidth_ascii_mode" => Self::FullwidthAsciiMode,
             "commit" => Self::Commit,
@@ -174,6 +176,7 @@ mod tests {
     #[test]
     fn functions_have_names() {
         assert_eq!("toggle_kana".parse(), Ok(Function::ToggleKana));
+        assert_eq!("hiragana_mode".parse(), Ok(Function::HiraganaMode));
         assert_eq!("fullwidth_ascii_mode".parse(), Ok(Function::FullwidthAsciiMode));
         assert_eq!("paste".parse(), Ok(Function::Paste));
         let error = "Commit".parse::<Function>().unwrap_err();

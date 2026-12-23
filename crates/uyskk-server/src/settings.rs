@@ -280,7 +280,8 @@ mod tests {
         let text = concat!(
             "[keymap.functions]\n",
             "next_candidate = [\"SPC\", \"TAB\"]\n",
-            "direct_mode = []\n",
+            "hiragana_mode = [\"Henkan\"]\n",
+            "direct_mode = [\"Muhenkan\"]\n",
             "[keymap.conversion_points]\n",
             "\"+\" = \";\"\n",
             "[romaji]\n",
@@ -298,7 +299,8 @@ mod tests {
             next: next.to_owned(),
         };
         let functions = [
-            ("direct_mode".to_owned(), Vec::new()),
+            ("direct_mode".to_owned(), vec!["Muhenkan".to_owned()]),
+            ("hiragana_mode".to_owned(), vec!["Henkan".to_owned()]),
             ("next_candidate".to_owned(), vec!["SPC".to_owned(), "TAB".to_owned()]),
         ];
         assert_eq!(settings.functions, functions);

@@ -2,9 +2,10 @@ use uyskk_core::{InputMode, Key, KeyEvent, Modifiers};
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::Input::KeyboardAndMouse::{
-        GetKeyboardState, ToUnicode, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-        VK_IME_OFF, VK_IME_ON, VK_KANJI, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT, VK_OEM_AUTO, VK_OEM_ENLW,
-        VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+        GetKeyboardState, ToUnicode, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_CONVERT, VK_DELETE, VK_DOWN, VK_END,
+        VK_ESCAPE, VK_HOME, VK_IME_OFF, VK_IME_ON, VK_KANJI, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT,
+        VK_NONCONVERT, VK_OEM_AUTO, VK_OEM_ENLW, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT,
+        VK_SPACE, VK_TAB, VK_UP,
     },
 };
 
@@ -51,6 +52,8 @@ fn translate(key: VIRTUAL_KEY, scan_code: u32, state: &[u8; 256]) -> Option<KeyE
         VK_END => Key::End,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
+        VK_CONVERT => Key::Henkan,
+        VK_NONCONVERT => Key::Muhenkan,
         _ => {
             modifiers.shift = false;
             Key::Char(character(key, scan_code, state)?)
@@ -105,6 +108,8 @@ mod tests {
         assert_eq!(translate(VK_BACK, 0, &state(&[])), event("DEL"));
         assert_eq!(translate(VK_RETURN, 0, &state(&[VK_CONTROL])), event("C-RET"));
         assert_eq!(translate(VK_NEXT, 0, &state(&[VK_MENU])), event("A-PageDown"));
+        assert_eq!(translate(VK_CONVERT, 0, &state(&[])), event("Henkan"));
+        assert_eq!(translate(VK_NONCONVERT, 0, &state(&[VK_SHIFT])), event("S-Muhenkan"));
     }
 
     #[test]

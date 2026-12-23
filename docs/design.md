@@ -113,6 +113,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A request to forget a candidate has the same shape and the same answer.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The keymap and the romaji table travel as the changes that `config.toml` makes, in its own words: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration once when it starts, only to find out whether an engine can follow it.
+- A frontend older than the server may not know a function or a key that the server accepted. It logs that and keeps the configuration it has, the candidate list included.
 - Reloading will be a new kind.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
@@ -180,6 +181,7 @@ A text service lives on one thread, and TSF calls it only there. It owns one eng
 - The edit session writes both into the composition, moves the start of the composition past the committed text, and ends the composition when the preedit is empty.
 - The preedit is the text the engine renders, including `▽` and `▼`. It carries a display attribute that asks the application for a dotted underline in its own colors.
 - Keys that are neither characters nor named keys of the engine, such as function keys, are never consumed.
+- The 変換 and 無変換 keys, `VK_CONVERT` and `VK_NONCONVERT`, are the named keys `Henkan` and `Muhenkan` of the engine. Nothing is bound to them by default.
 - The 半角/全角 key, as `VK_KANJI`, `VK_OEM_AUTO`, or `VK_OEM_ENLW`, switches direct mode to hiragana and any other mode to direct. `VK_IME_ON` leaves direct mode for hiragana, and `VK_IME_OFF` selects direct mode. The service handles these keys itself, before the engine.
 - When the application ends the composition, the service resets the engine and removes the preedit from the document.
 
@@ -304,7 +306,8 @@ The keymap and the romaji table are settings of the engine, and `config.toml` ho
 ```toml
 [keymap.functions]
 next_candidate = ["SPC", "TAB"]
-direct_mode = ["C-l"]
+hiragana_mode = ["Henkan"]
+direct_mode = ["C-l", "Muhenkan"]
 purge_candidate = []
 
 [keymap.conversion_points]
@@ -313,6 +316,7 @@ purge_candidate = []
 
 - A function that is named gets exactly the keys listed, in place of its default keys, and none if the list is empty. A function that is not named keeps its defaults.
 - A key listed for a function is taken from the function that has it by default. Listing one key for two functions is an error.
+- `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
 - A conversion point is added to the defaults: the key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take a default one away, and a key that is also bound to a function runs the function where it applies.
 
 ```toml

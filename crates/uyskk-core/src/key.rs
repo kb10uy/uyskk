@@ -17,6 +17,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    Henkan,
+    Muhenkan,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -109,6 +111,8 @@ impl FromStr for KeyEvent {
             "End" => Key::End,
             "PageUp" => Key::PageUp,
             "PageDown" => Key::PageDown,
+            "Henkan" => Key::Henkan,
+            "Muhenkan" => Key::Muhenkan,
             _ => {
                 let mut chars = name.chars();
                 match (chars.next(), chars.next()) {
@@ -138,6 +142,8 @@ mod tests {
         assert_eq!("SPC".parse(), Ok(KeyEvent::new(Key::Space)));
         assert_eq!("DEL".parse(), Ok(KeyEvent::new(Key::Backspace)));
         assert_eq!("Delete".parse(), Ok(KeyEvent::new(Key::Delete)));
+        assert_eq!("Henkan".parse(), Ok(KeyEvent::new(Key::Henkan)));
+        assert_eq!("Muhenkan".parse(), Ok(KeyEvent::new(Key::Muhenkan)));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use uyskk_core::{
-    Config, Conversion, Dictionary, DictionaryError, Engine, InputMode, LookupKey, MemoryDictionary, ProcessResult,
-    parse_key_sequence,
+    Config, Conversion, Dictionary, DictionaryError, Engine, Function, InputMode, Key, LookupKey, MemoryDictionary,
+    ProcessResult, parse_key_sequence,
 };
 
 const H: InputMode = InputMode::Hiragana;
@@ -311,9 +311,64 @@ fn consumes_only_meaningful_keys_while_idle() {
     let engine = engine();
     assert_eq!(consumes(&engine, "a K 1 x あ q C-q l L C-j"), [true; 10]);
     assert_eq!(
-        consumes(&engine, "RET C-m DEL C-h ESC C-g SPC S-SPC TAB Left C-c A-x"),
-        [false; 12]
+        consumes(
+            &engine,
+            "RET C-m DEL C-h ESC C-g SPC S-SPC TAB Left C-c A-x Henkan Muhenkan"
+        ),
+        [false; 14]
     );
+}
+
+fn engine_with_mode_keys() -> Engine {
+    let mut config = Config::default();
+    config.keymap.bind(Key::Henkan.into(), Function::HiraganaMode);
+    config.keymap.bind(Key::Muhenkan.into(), Function::DirectMode);
+    Engine::new(Arc::new(config), Arc::new(dictionary()))
+}
+
+#[test]
+fn selects_a_mode_whatever_the_mode_was() {
+    let rows: &[Row] = &[
+        (D, "Henkan", "", "", H),
+        (F, "Henkan", "", "", H),
+        (K, "Henkan", "", "", H),
+        (HK, "Henkan", "", "", H),
+        (H, "Henkan", "", "", H),
+        (D, "Henkan Henkan a", "", "あ", H),
+        (K, "K a Henkan", "", "カ", H),
+        (K, "K a n j i SPC Henkan", "", "漢字", H),
+        (H, "K a Henkan", "▽か", "", H),
+        (H, "K a n j i SPC Henkan", "▼漢字", "", H),
+        (H, "H o g e SPC l Henkan a", "[登録:ほげ]あ", "", H),
+        (D, "Muhenkan", "", "", D),
+        (F, "Muhenkan", "", "", D),
+        (H, "Muhenkan", "", "", D),
+        (K, "Muhenkan", "", "", D),
+        (H, "K a Muhenkan", "", "か", D),
+        (H, "K a n j i SPC Muhenkan a", "", "漢字", D),
+        (H, "H o g e SPC L a Muhenkan a", "[登録:ほげ]ａa", "", D),
+        (F, "l", "", "ｌ", F),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed, expected_mode) in rows {
+        let mut engine = engine_with_mode_keys();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str(), engine.snapshot().mode),
+            (expected_preedit, expected_committed, expected_mode),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[test]
+fn consumes_the_keys_that_select_a_mode_where_they_change_it() {
+    let mut engine = engine_with_mode_keys();
+    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, true]);
+    engine.set_mode(F);
+    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, true]);
+    engine.set_mode(D);
+    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, false]);
 }
 
 #[test]
@@ -885,10 +940,10 @@ fn commits_even_when_learning_fails() {
 fn keeps_invariants_for_random_key_sequences() {
     let keys = parse_key_sequence(
         "a i u e o k s t n h m y r w g z d b p x K S T N A I O R J q l L X Q 1 , . - [ ; ' / あ \
-         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB Left Delete Y",
+         C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB Left Delete Y Henkan Muhenkan",
     )
     .unwrap();
-    let mut engine = engine();
+    let mut engine = engine_with_mode_keys();
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     for _ in 0..50_000 {
         seed ^= seed << 13;
