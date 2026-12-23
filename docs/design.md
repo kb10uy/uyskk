@@ -153,6 +153,8 @@ The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user
 - The pipe namespace spans sessions, so one server also serves the other sessions of the same user.
 - The user has full access. AppContainer processes may read and write data but not create instances of the pipe. A low integrity label lets low integrity processes write.
 - The server asks for the first instance of the name and exits if the name is taken, which also keeps it to one per user.
+- The server answers 1024 connections at a time, each on a thread of its own, and closes a connection beyond them at once. A text service connects once for each thread that it is active on, so a desktop stays far below that. A sandboxed application that holds them all keeps new clients out, and the ones that are connected go on. A connection for which no thread can be started is closed and logged.
+- When the pipe fails so that no connection can be accepted, the server saves the personal dictionary and exits. The next activation or failed lookup starts it again.
 - A client checks that the pipe is owned by its own user before it sends anything, because the readings it sends are what the user types. It cannot check the image of the server process, since an AppContainer process may not open it.
 - A low integrity process of the same user that is not in an AppContainer can still create an instance of the pipe, because the label that lets it write also lets it use the access of the user.
 - Development builds use a different pipe name, so they do not talk to an installed server.
