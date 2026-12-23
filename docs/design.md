@@ -120,7 +120,7 @@ A lookup runs on the UI thread of the application, so its wait is bounded.
 - On failure the client drops the connection and reports a lookup error. The engine treats it as no candidates and stays in ▽, so typing continues. The next lookup connects again.
 - For now a failure is only logged. A notice to the user comes later.
 
-The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installer will also start the server at logon, which covers sandboxed applications opened first.
+The DLL starts `uyskk-server.exe` from its own directory when the service is activated or a lookup fails, if the pipe does not exist. It does so at most once every five seconds, and only from a medium integrity process. A server started from an elevated application would run elevated, and one started inside a sandbox could not read the dictionaries. An application that keeps its child processes in a job can take the server down when it exits, and the next activation or failed lookup elsewhere starts it again. An installed server also starts at logon, which covers sandboxed applications opened first.
 
 The server binds the pipe before it reads anything, so a second server exits at once. It reads `config.toml` next and then accepts connections while the dictionaries load on another thread. The version and the settings are answered at once. Lookups and learning wait for the dictionaries, and time out on the client if loading takes too long. The server reports a malformed `config.toml` and unreadable dictionaries on standard error and serves what it could load. A malformed `config.toml` counts as an empty one. The server reads the configuration only when it starts.
 
@@ -132,7 +132,7 @@ The server has no request to stop it, since any client could send one. The deplo
 
 #### Registration
 
-The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese profile, and the TSF categories. An installer will call the same entry point.
+The DLL registers itself in `DllRegisterServer`: the COM class, the Japanese profile, and the TSF categories. Installing calls the same entry point.
 
 During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
 
@@ -143,6 +143,15 @@ The staging directory grants read and execute access to `ALL APPLICATION PACKAGE
 Debug builds have their own CLSID, profile GUID, and display name, so they can be installed beside a release build.
 
 Every COM method catches panics, because unwinding out of one aborts the application. Logs go to `OutputDebugStringW`, because a sandboxed application cannot write files.
+
+`crates/uyskk-windows/scripts/install.ps1` installs a release build, and there is no other installer.
+
+- It builds the DLL and the server as the user who runs it, and then runs itself elevated for the rest, which asks once.
+- The files go to `uySKK` under the program files folder. The registration is for the machine, so the files do not belong in the folder of one user, and sandboxed applications can already read there.
+- A DLL in place is renamed before the new one is copied, as in development. A server in place is stopped, since a DLL of a newer protocol version gives up on an older server. What it learned in its last two seconds can be lost.
+- The server is named in the `Run` key of the machine, so every user gets one at logon. The unelevated part of the script starts it for the user who installs, since one started from the elevated part would run elevated.
+- A release server has no console. What it reports on standard error is lost unless it is started with that redirected.
+- With `-Uninstall` the script unregisters the DLL, removes the `Run` entry, stops the server, and deletes the files, leaving those that running applications still hold. It does not touch the configuration or the personal dictionary.
 
 A 32-bit DLL is left for later.
 

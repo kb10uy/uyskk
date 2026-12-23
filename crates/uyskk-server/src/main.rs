@@ -1,4 +1,5 @@
 #![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod learning;
 mod serve;
