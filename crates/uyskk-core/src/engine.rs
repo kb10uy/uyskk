@@ -140,7 +140,7 @@ pub struct Snapshot<'a> {
 }
 
 struct OkuriInput {
-    point: char,
+    point: Option<char>,
     kana: String,
 }
 
@@ -184,7 +184,7 @@ impl Composing {
         LookupKey {
             stem: &self.reading,
             okuri: self.okuri.as_ref().map(|okuri| Okuri {
-                consonant: okuri_consonant(&okuri.kana).unwrap_or(okuri.point),
+                consonant: okuri_consonant(&okuri.kana).or(okuri.point).unwrap_or_default(),
                 kana: &okuri.kana,
             }),
         }
@@ -262,6 +262,7 @@ enum Command {
     Input { ch: char, point: bool },
     Select(usize),
     Confirm(bool),
+    Sticky(Option<char>),
 }
 
 enum Dispatch {
@@ -323,6 +324,7 @@ impl Engine {
                     Command::Input { ch, point } => self.input(ch, point, &mut result),
                     Command::Select(index) => self.select(index, &mut result),
                     Command::Confirm(yes) => self.confirm(yes, &mut result),
+                    Command::Sticky(text) => self.sticky(text, &mut result),
                 }
             }
         }
@@ -549,7 +551,10 @@ impl Engine {
             return Dispatch::Run(Command::Input { ch, point });
         }
         if let Some(function) = functions.iter().copied().find(|&function| self.applies(function)) {
-            return Dispatch::Run(Command::Function(function));
+            return Dispatch::Run(match function {
+                Function::StickyShift => Command::Sticky(text),
+                _ => Command::Function(function),
+            });
         }
         match (input, text) {
             (Some((ch, point)), _) => Dispatch::Run(Command::Input { ch, point }),
@@ -586,6 +591,16 @@ impl Engine {
             | Function::CursorStart
             | Function::CursorEnd => matches!(&self.state, State::Composing(composing) if composing.okuri.is_none()),
             Function::NextCompletion | Function::PreviousCompletion => self.completion.is_some(),
+            Function::StickyShift => match &self.state {
+                State::Composing(composing) => {
+                    !composing.abbrev
+                        && composing.cursor == composing.reading.len()
+                        && composing.okuri.as_ref().is_none_or(|okuri| {
+                            okuri.point.is_none() && okuri.kana.is_empty() && self.pending.is_empty()
+                        })
+                }
+                _ => true,
+            },
         }
     }
 
@@ -673,10 +688,31 @@ impl Engine {
                 self.commit(self.mode, result);
                 self.state = State::Composing(Composing::new(">".to_owned(), false));
             }
-            Function::Abbrev | Function::StartReading => {
+            Function::Abbrev | Function::StartReading | Function::StickyShift => {
                 self.commit(self.mode, result);
                 self.state = State::Composing(Composing::new(String::new(), function == Function::Abbrev));
             }
+        }
+    }
+
+    fn sticky(&mut self, text: Option<char>, result: &mut ProcessResult) {
+        let State::Composing(composing) = &mut self.state else {
+            return self.run(Function::StickyShift, result);
+        };
+        composing.insert(&self.config.romaji.flush(&mut self.pending));
+        let again = composing.okuri.take().is_some();
+        if !again && !composing.reading.is_empty() {
+            composing.okuri = Some(OkuriInput {
+                point: None,
+                kana: String::new(),
+            });
+            return;
+        }
+        if composing.reading.is_empty() {
+            self.state = State::Normal;
+        }
+        if let Some(ch) = text {
+            self.input(ch, false, result);
         }
     }
 
@@ -728,10 +764,13 @@ impl Engine {
             }
             State::Composing(composing) => {
                 match &mut composing.okuri {
-                    Some(okuri) => okuri.kana.push_str(&kana),
+                    Some(okuri) => {
+                        okuri.point.get_or_insert(ch);
+                        okuri.kana.push_str(&kana);
+                    }
                     None if point && !composing.reading.is_empty() && composing.cursor == composing.reading.len() => {
                         let mut okuri = OkuriInput {
-                            point: ch,
+                            point: Some(ch),
                             kana: String::new(),
                         };
                         if complete {

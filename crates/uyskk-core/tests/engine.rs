@@ -1510,3 +1510,59 @@ fn starts_a_reading_that_takes_numbers() {
         );
     }
 }
+
+fn sticky_engine() -> Engine {
+    let mut config = Config::default();
+    config.keymap.bind(";".parse().unwrap(), Function::StickyShift);
+    let mut dictionary = dictionary();
+    dictionary.insert("かくs", &["隠"]);
+    Engine::new(Arc::new(config), Arc::new(dictionary))
+}
+
+#[test]
+fn shifts_the_next_key_with_a_sticky_key() {
+    let rows: &[(InputMode, &str, &str, &str)] = &[
+        (H, ";", "▽", ""),
+        (H, "; k a n j i", "▽かんじ", ""),
+        (H, "; k a n j i SPC", "▼漢字", ""),
+        (H, "; o k u ;", "▽おく*", ""),
+        (H, "; o k u ; r u", "▼送る", ""),
+        (H, "; k a k u ; s u", "▼隠す", ""),
+        (H, "; k a n ; j i", "▼感じ", ""),
+        (H, "; k a n ;", "▽かん*", ""),
+        (H, "; o k u ; R u", "▼送る", ""),
+        (H, "; o k u ; DEL", "▽おく", ""),
+        (H, "; o k u ; RET", "", "おく"),
+        (H, "; o k u ; ;", "▽おく；", ""),
+        (H, "; ;", "", "；"),
+        (H, "; ; a", "", "；あ"),
+        (K, "; ;", "", "；"),
+        (H, "K a n j i SPC ;", "▽", "漢字"),
+        (H, "K a n j i SPC ; k a", "▽か", "漢字"),
+        (H, "k ;", "▽", ""),
+        (H, "K a K ;", "▼書；", ""),
+        (H, "; k a n j i Left ;", "▽かん；じ", ""),
+        (H, "/ s ;", "▽s;", ""),
+        (K, "; o k u ; r u", "▼送ル", ""),
+        (D, ";", "", ""),
+        (H, "H o g e SPC ; k a", "[登録:ほげ]▽か", ""),
+        (H, "H o g e SPC ; ;", "[登録:ほげ]；", ""),
+    ];
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = sticky_engine();
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{mode:?}: {keys}"
+        );
+    }
+}
+
+#[test]
+fn leaves_a_sticky_key_to_the_application_in_direct_mode() {
+    let mut engine = sticky_engine();
+    engine.set_mode(D);
+    assert_eq!(consumes(&engine, ";"), [false]);
+}

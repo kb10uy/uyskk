@@ -410,6 +410,7 @@ purge_candidate = []
 - A function that is named gets exactly the keys listed, in place of its default keys, and none if the list is empty. A function that is not named keeps its defaults.
 - A key listed for a function is taken from the functions that have it by default and apply in a conversion state that it does too. Listing one key for two functions is an error unless they apply in different states, as [core.md](core.md) describes.
 - `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
+- `sticky_shift` has no default key either, since `;` belongs to some romaji tables. A romaji rule that continues the pending romaji takes the key first.
 - A conversion point is added to the defaults. The key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take a default one away, and a key that is also bound to a function runs the function where it applies.
 
 ```toml

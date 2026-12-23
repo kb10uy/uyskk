@@ -32,6 +32,7 @@ pub enum Function {
     Prefix,
     Suffix,
     StartReading,
+    StickyShift,
 }
 
 const NORMAL: u8 = 1;
@@ -50,7 +51,8 @@ impl Function {
             | Self::Enter
             | Self::Cancel
             | Self::Backspace
-            | Self::Paste => NORMAL | COMPOSING | SELECTING,
+            | Self::Paste
+            | Self::StickyShift => NORMAL | COMPOSING | SELECTING,
             Self::NextCandidate => COMPOSING | SELECTING,
             Self::PreviousCandidate
             | Self::NextRow
@@ -125,6 +127,7 @@ impl FromStr for Function {
             "prefix" => Self::Prefix,
             "suffix" => Self::Suffix,
             "start_reading" => Self::StartReading,
+            "sticky_shift" => Self::StickyShift,
             _ => return Err(ParseFunctionError(name.to_owned())),
         })
     }
@@ -298,6 +301,7 @@ mod tests {
         assert_eq!("abbrev".parse(), Ok(Function::Abbrev));
         assert_eq!("next_completion".parse(), Ok(Function::NextCompletion));
         assert_eq!("cursor_backward".parse(), Ok(Function::CursorBackward));
+        assert_eq!("sticky_shift".parse(), Ok(Function::StickyShift));
         let error = "Commit".parse::<Function>().unwrap_err();
         assert_eq!(error.to_string(), "unknown function: Commit");
     }

@@ -130,6 +130,7 @@ Functions apply as follows.
 | `Prefix` | `>` | In ▽ without okurigana, except an abbrev reading |
 | `Suffix` | `>` | In ▼ |
 | `StartReading` | `Q` | In the normal state and ▼ |
+| `StickyShift` | None | Always, except in ▽ as described under "Sticky shift" |
 
 `HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
 
@@ -197,6 +198,15 @@ Prefixes and suffixes are dictionary entries whose reading ends or starts with `
 - The `>` stays in the reading when ▼ returns to ▽ and in a registration, so a word that no dictionary has is registered as a prefix or a suffix.
 - In an abbrev reading and in the normal state, `>` is a character.
 
+### Sticky shift
+
+`StickyShift` marks a conversion point for the key that follows it, as `skk-sticky-key` does in DDSKK, so that a reading starts without Shift. It has no default key. `sticky_shift = [";"]` makes `; k a n j i` the same as `K a n j i`.
+
+- In the normal state and ▼ it works as `StartReading`, and shows `▽` at once.
+- In ▽ with a reading and the cursor at its end, it flushes the pending romaji and starts an empty okurigana, shown as `▽かん*`. The next kana joins the okurigana and converts as if it had been typed at a conversion point. `; o k u ; r u` looks up `おく` with okurigana `る`, and `Backspace` takes the `*` away.
+- Pressed again right after it starts ▽ or the okurigana, it takes back what it did and the key is typed as an ordinary key. `; ;` commits `；` in hiragana mode, and `; o k u ; ;` shows `▽おく；`.
+- It does not apply in an abbrev reading, with the cursor before the end, or once an okurigana has kana or pending romaji. The key is then whatever else it is, a character for `;`.
+
 ### Starting a reading
 
 `StartReading` starts ▽ with an empty reading, as `Q` does in DDSKK, for a reading that does not begin with a conversion point. It first flushes the pending romaji, or commits the candidate in ▼. `Q 1 2 k a i` shows `▽12かい`, which numeric conversion looks up. In ▽ it does not apply, so `Q` joins the reading.
@@ -221,7 +231,7 @@ The okurigana consonant comes from the okurigana kana, not from the keys typed, 
 
 - The first kana decides it. `ち` gives `t`, `じ` gives `j`, `ふ` gives `h`, `ん` gives `n`, and a vowel gives itself. `M a C h i` looks up `ま` with consonant `t`.
 - A `っ` followed by another kana takes the consonant of that kana.
-- If that character is not a hiragana from `ぁ` to `ん`, the consonant is the key typed at the conversion point. `K a K .` looks up `か` with consonant `k` and okurigana `。`.
+- If that character is not a hiragana from `ぁ` to `ん`, the consonant is the key typed at the conversion point, or the first key typed after a sticky shift. `K a K .` looks up `か` with consonant `k` and okurigana `。`.
 
 If the lookup finds nothing, a registration starts for the reading and its okurigana. If the lookup fails, the okurigana joins the reading and the state stays ▽.
 
@@ -378,11 +388,10 @@ Later files take priority. Within a file, matching okurigana blocks come first, 
 
 ## Outside the first scope
 
-The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, cursor movement in ▽, prefixes and suffixes, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
+The first implementation covers the five input modes, conversion with and without okurigana, completion of readings, cursor movement in ▽, prefixes and suffixes, sticky shift, candidate movement and selection by label, learning, registration, commit, cancel, and reset. The following are left for later and are not stubbed.
 
 | Feature | How it will fit |
 | --- | --- |
 | Narrowing and a completion list | Sub-states of ▽, with a completion list in the snapshot |
 | Reconversion | A command that carries text, as pasting does |
-| Sticky conversion point | An entry in the conversion point table |
 | Deferred romaji rules for kana keyboards | A flag on a romaji rule |
