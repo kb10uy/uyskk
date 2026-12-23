@@ -1,8 +1,12 @@
-use std::io::{self, ErrorKind, Read, Write};
+use std::{
+    collections::HashMap,
+    error::Error,
+    io::{self, ErrorKind, Read, Write},
+};
 
-use uyskk_core::{Candidate, LookupKey, Okuri};
+use uyskk_core::{Candidate, CandidateList, Config, Function, KeyEvent, Keymap, LookupKey, Okuri, RomajiTable};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
@@ -13,6 +17,7 @@ const SETTINGS: u8 = 5;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
+const FIRST_WITH_KEYMAP: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OkuriText {
@@ -51,11 +56,67 @@ impl From<&LookupKey<'_>> for Lookup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomajiRule {
+    pub input: String,
+    pub output: String,
+    pub next: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontendSettings {
     pub inline: u32,
     pub page_size: u32,
     pub labels: Vec<String>,
     pub chip_on_focus: bool,
+    pub functions: Vec<(String, Vec<String>)>,
+    pub conversion_points: Vec<(char, char)>,
+    pub removed_rules: Vec<String>,
+    pub rules: Vec<RomajiRule>,
+}
+
+impl FrontendSettings {
+    pub fn config(&self) -> io::Result<Config> {
+        let mut keymap = Keymap::default();
+        let mut bindings = Vec::new();
+        for (name, keys) in &self.functions {
+            let function: Function = name.parse().map_err(invalid)?;
+            keymap.unbind(function);
+            for token in keys {
+                bindings.push((token, token.parse::<KeyEvent>().map_err(invalid)?, function));
+            }
+        }
+        let mut bound = HashMap::new();
+        for (token, key, function) in bindings {
+            if bound.insert(key, function).is_some_and(|other| other != function) {
+                return Err(invalid(format!("{token} is bound to more than one function")));
+            }
+            keymap.bind(key, function);
+        }
+        for (key, romaji) in &self.conversion_points {
+            keymap.set_conversion_point(*key, *romaji);
+        }
+
+        let mut romaji = RomajiTable::default();
+        for input in &self.removed_rules {
+            romaji.remove(input);
+        }
+        for rule in &self.rules {
+            if rule.input.is_empty() {
+                return Err(invalid("a romaji rule has an empty input"));
+            }
+            romaji.insert(&rule.input, &rule.output, &rule.next);
+        }
+
+        Ok(Config {
+            romaji,
+            keymap,
+            candidate_list: CandidateList {
+                inline: self.inline as usize,
+                page_size: self.page_size as usize,
+                labels: self.labels.clone(),
+            },
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +137,7 @@ pub enum Response {
     Settings(FrontendSettings),
 }
 
-fn invalid(reason: &str) -> io::Error {
+fn invalid(reason: impl Into<Box<dyn Error + Send + Sync>>) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, reason)
 }
 
@@ -87,6 +148,13 @@ fn put_u32(body: &mut Vec<u8>, value: u32) {
 fn put_text(body: &mut Vec<u8>, text: &str) {
     put_u32(body, text.len() as u32);
     body.extend(text.as_bytes());
+}
+
+fn put_list<T>(body: &mut Vec<u8>, items: &[T], put: impl Fn(&mut Vec<u8>, &T)) {
+    put_u32(body, items.len() as u32);
+    for item in items {
+        put(body, item);
+    }
 }
 
 fn put_optional<T>(body: &mut Vec<u8>, value: Option<T>, put: impl FnOnce(&mut Vec<u8>, T)) {
@@ -123,6 +191,14 @@ impl<'a> Fields<'a> {
         Ok(text.to_owned())
     }
 
+    fn char(&mut self) -> io::Result<char> {
+        char::from_u32(self.u32()?).ok_or_else(|| invalid("invalid character"))
+    }
+
+    fn list<T>(&mut self, read: impl Fn(&mut Self) -> io::Result<T>) -> io::Result<Vec<T>> {
+        (0..self.u32()?).map(|_| read(self)).collect()
+    }
+
     fn flag(&mut self) -> io::Result<bool> {
         match self.u8()? {
             0 => Ok(false),
@@ -143,7 +219,7 @@ impl<'a> Fields<'a> {
             stem: self.text()?,
             okuri: self.optional(|fields| {
                 Ok(OkuriText {
-                    consonant: char::from_u32(fields.u32()?).ok_or_else(|| invalid("invalid consonant"))?,
+                    consonant: fields.char()?,
                     kana: fields.text()?,
                 })
             })?,
@@ -215,7 +291,7 @@ impl Request {
 }
 
 impl Response {
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self, version: u32) -> Vec<u8> {
         let mut body = Vec::new();
         match self {
             Self::Hello { version } => {
@@ -239,11 +315,24 @@ impl Response {
                 body.push(SETTINGS);
                 put_u32(&mut body, settings.inline);
                 put_u32(&mut body, settings.page_size);
-                put_u32(&mut body, settings.labels.len() as u32);
-                for labels in &settings.labels {
-                    put_text(&mut body, labels);
-                }
+                put_list(&mut body, &settings.labels, |body, labels| put_text(body, labels));
                 body.push(settings.chip_on_focus.into());
+                if version >= FIRST_WITH_KEYMAP {
+                    put_list(&mut body, &settings.functions, |body, (name, keys)| {
+                        put_text(body, name);
+                        put_list(body, keys, |body, key| put_text(body, key));
+                    });
+                    put_list(&mut body, &settings.conversion_points, |body, (key, romaji)| {
+                        put_u32(body, (*key).into());
+                        put_u32(body, (*romaji).into());
+                    });
+                    put_list(&mut body, &settings.removed_rules, |body, input| put_text(body, input));
+                    put_list(&mut body, &settings.rules, |body, rule| {
+                        put_text(body, &rule.input);
+                        put_text(body, &rule.output);
+                        put_text(body, &rule.next);
+                    });
+                }
             }
         }
         body
@@ -269,8 +358,18 @@ impl Response {
             SETTINGS => Self::Settings(FrontendSettings {
                 inline: fields.u32()?,
                 page_size: fields.u32()?,
-                labels: (0..fields.u32()?).map(|_| fields.text()).collect::<io::Result<_>>()?,
+                labels: fields.list(Fields::text)?,
                 chip_on_focus: fields.flag()?,
+                functions: fields.list(|fields| Ok((fields.text()?, fields.list(Fields::text)?)))?,
+                conversion_points: fields.list(|fields| Ok((fields.char()?, fields.char()?)))?,
+                removed_rules: fields.list(Fields::text)?,
+                rules: fields.list(|fields| {
+                    Ok(RomajiRule {
+                        input: fields.text()?,
+                        output: fields.text()?,
+                        next: fields.text()?,
+                    })
+                })?,
             }),
             _ => return Err(invalid("unknown response")),
         };
@@ -302,6 +401,10 @@ pub fn read_frame(reader: &mut impl Read) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use uyskk_core::{Engine, InputMode, MemoryDictionary, parse_key_sequence};
+
     use super::*;
 
     fn lookup(stem: &str, okuri: Option<(char, &str)>) -> Request {
@@ -312,6 +415,42 @@ mod tests {
                 kana: kana.to_owned(),
             }),
         })
+    }
+
+    fn plain() -> FrontendSettings {
+        FrontendSettings {
+            inline: 4,
+            page_size: 7,
+            labels: Vec::new(),
+            chip_on_focus: false,
+            functions: Vec::new(),
+            conversion_points: Vec::new(),
+            removed_rules: Vec::new(),
+            rules: Vec::new(),
+        }
+    }
+
+    fn customized() -> FrontendSettings {
+        let rule = |input: &str, output: &str, next: &str| RomajiRule {
+            input: input.to_owned(),
+            output: output.to_owned(),
+            next: next.to_owned(),
+        };
+        FrontendSettings {
+            inline: 0,
+            page_size: 9,
+            labels: vec!["あいう".to_owned(), String::new()],
+            chip_on_focus: true,
+            functions: vec![
+                ("next_candidate".to_owned(), vec!["SPC".to_owned(), "TAB".to_owned()]),
+                ("purge_candidate".to_owned(), Vec::new()),
+                ("direct_mode".to_owned(), vec!["C-l".to_owned()]),
+                ("cancel".to_owned(), vec!["x".to_owned()]),
+            ],
+            conversion_points: vec![('+', ';')],
+            removed_rules: vec!["zl".to_owned()],
+            rules: vec![rule(";", "っ", ""), rule("ng", "ん", "g"), rule("la", "ぁ", "")],
+        }
     }
 
     #[test]
@@ -357,22 +496,137 @@ mod tests {
             Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new("")]),
             Response::Error("辞書を読めません".to_owned()),
             Response::Done,
-            Response::Settings(FrontendSettings {
-                inline: 0,
-                page_size: 9,
-                labels: vec!["あいう".to_owned(), String::new()],
-                chip_on_focus: true,
-            }),
-            Response::Settings(FrontendSettings {
-                inline: 4,
-                page_size: 7,
-                labels: Vec::new(),
-                chip_on_focus: false,
-            }),
+            Response::Settings(customized()),
+            Response::Settings(plain()),
         ];
         for response in responses {
-            assert_eq!(Response::decode(&response.encode()).unwrap(), response);
+            assert_eq!(Response::decode(&response.encode(VERSION)).unwrap(), response);
         }
+    }
+
+    #[test]
+    fn an_earlier_version_gets_the_settings_it_knows() {
+        let earlier = Response::Settings(customized()).encode(3);
+        let mut current = Response::Settings(FrontendSettings {
+            inline: 0,
+            page_size: 9,
+            labels: vec!["あいう".to_owned(), String::new()],
+            chip_on_focus: true,
+            ..plain()
+        })
+        .encode(VERSION);
+        current.truncate(current.len() - 16);
+        assert_eq!(earlier, current);
+        assert_eq!(*earlier.last().unwrap(), 1);
+    }
+
+    #[test]
+    fn settings_become_the_configuration_of_an_engine() {
+        let key = |token: &str| token.parse::<KeyEvent>().unwrap();
+        let config = plain().config().unwrap();
+        let list = CandidateList {
+            labels: Vec::new(),
+            ..CandidateList::default()
+        };
+        assert_eq!(config.candidate_list, list);
+        assert_eq!(config.keymap.function(&key("x")), Some(Function::PreviousCandidate));
+        assert_eq!(config.keymap.conversion_point('+'), None);
+        assert!(config.romaji.continues("z", 'l'));
+
+        let config = customized().config().unwrap();
+        assert_eq!(config.candidate_list.inline, 0);
+        assert_eq!(config.candidate_list.page_size, 9);
+        assert_eq!(config.candidate_list.labels, ["あいう", ""]);
+        let bound = [
+            ("SPC", Some(Function::NextCandidate)),
+            ("TAB", Some(Function::NextCandidate)),
+            ("X", None),
+            ("l", None),
+            ("C-l", Some(Function::DirectMode)),
+            ("x", Some(Function::Cancel)),
+            ("C-g", None),
+            ("ESC", None),
+            ("q", Some(Function::ToggleKana)),
+        ];
+        for (token, function) in bound {
+            assert_eq!(config.keymap.function(&key(token)), function, "{token}");
+        }
+        assert_eq!(config.keymap.conversion_point('+'), Some(';'));
+        assert_eq!(config.keymap.conversion_point('K'), Some('k'));
+        assert!(!config.romaji.continues("z", 'l'));
+        let mut pending = String::new();
+        let kana: String = "la;ngo"
+            .chars()
+            .map(|ch| config.romaji.feed(&mut pending, ch))
+            .collect();
+        assert_eq!((kana.as_str(), pending.as_str()), ("ぁっんご", ""));
+    }
+
+    #[test]
+    fn an_engine_follows_the_settings() {
+        let mut dictionary = MemoryDictionary::new();
+        dictionary.insert("かんじ", &["漢字", "感じ"]);
+        let settings = FrontendSettings {
+            inline: 4,
+            ..customized()
+        };
+        let mut engine = Engine::new(Arc::new(settings.config().unwrap()), Arc::new(dictionary));
+        let steps = [
+            ("l a", "ぁ", ""),
+            ("+", "", "▽っ"),
+            ("x", "", ""),
+            ("K a n j i TAB", "", "▼漢字"),
+            ("X", "漢字X", ""),
+            ("K a n j i SPC TAB x", "", "▽かんじ"),
+            ("C-l", "かんじ", ""),
+        ];
+        for (keys, committed, preedit) in steps {
+            let keys = parse_key_sequence(keys).unwrap();
+            let typed: String = keys.iter().map(|key| engine.process_key(key).committed).collect();
+            assert_eq!(
+                (typed.as_str(), engine.snapshot().preedit.to_string().as_str()),
+                (committed, preedit)
+            );
+        }
+        assert_eq!(engine.snapshot().mode, InputMode::Direct);
+    }
+
+    #[test]
+    fn settings_that_an_engine_cannot_follow_are_rejected() {
+        let functions = |functions: &[(&str, &[&str])]| FrontendSettings {
+            functions: functions
+                .iter()
+                .map(|(name, keys)| (name.to_string(), keys.iter().map(|key| key.to_string()).collect()))
+                .collect(),
+            ..plain()
+        };
+        let rejected = [
+            (functions(&[("jump", &["a"])]), "unknown function: jump"),
+            (functions(&[("commit", &["C-j", "Ctrl-k"])]), "invalid key: Ctrl-k"),
+            (
+                functions(&[("commit", &["C-j"]), ("enter", &["RET", "C-j"])]),
+                "C-j is bound to more than one function",
+            ),
+            (
+                FrontendSettings {
+                    rules: vec![RomajiRule {
+                        input: String::new(),
+                        output: "ん".to_owned(),
+                        next: String::new(),
+                    }],
+                    ..plain()
+                },
+                "a romaji rule has an empty input",
+            ),
+        ];
+        for (settings, reason) in rejected {
+            let error = settings.config().unwrap_err();
+            assert_eq!(
+                (error.kind(), error.to_string().as_str()),
+                (ErrorKind::InvalidData, reason)
+            );
+        }
+        assert!(functions(&[("commit", &["C-j", "C-j"])]).config().is_ok());
     }
 
     #[test]

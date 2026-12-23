@@ -86,11 +86,13 @@ pub struct RomajiTable {
     prefixes: HashSet<String>,
 }
 
+fn prefixes(input: &str) -> impl Iterator<Item = String> {
+    input.char_indices().skip(1).map(|(index, _)| input[..index].to_owned())
+}
+
 impl RomajiTable {
     pub fn insert(&mut self, input: &str, output: &str, next: &str) {
-        for (index, _) in input.char_indices().skip(1) {
-            self.prefixes.insert(input[..index].to_owned());
-        }
+        self.prefixes.extend(prefixes(input));
         self.rules.insert(
             input.to_owned(),
             Rule {
@@ -98,6 +100,12 @@ impl RomajiTable {
                 next: next.to_owned(),
             },
         );
+    }
+
+    pub fn remove(&mut self, input: &str) {
+        if self.rules.remove(input).is_some() {
+            self.prefixes = self.rules.keys().flat_map(|input| prefixes(input)).collect();
+        }
     }
 
     pub fn continues(&self, pending: &str, ch: char) -> bool {
@@ -264,5 +272,20 @@ mod tests {
         assert_eq!(convert(&table, "dango"), ("だんご".to_owned(), String::new()));
         assert_eq!(convert(&table, "nga"), ("んが".to_owned(), String::new()));
         assert_eq!(convert(&table, "na"), ("な".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn forgets_removed_rules_and_the_prefixes_only_they_had() {
+        let mut table = RomajiTable::default();
+        for input in ["zh", "xtsu", "nn", "absent"] {
+            table.remove(input);
+        }
+        assert!(!table.continues("z", 'h'));
+        assert!(table.continues("z", 'l'));
+        assert!(!table.continues("xt", 's'));
+        assert!(table.continues("x", 't'));
+        assert_eq!(convert(&table, "zhzl"), ("→".to_owned(), String::new()));
+        assert_eq!(convert(&table, "xtu"), ("っ".to_owned(), String::new()));
+        assert_eq!(convert(&table, "nna"), ("んな".to_owned(), String::new()));
     }
 }

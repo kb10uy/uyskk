@@ -11,5 +11,5 @@ pub use dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, MemoryDi
 pub use engine::{Candidates, Conversion, Engine, InputMode, Preedit, ProcessResult, Registering, Snapshot};
 pub use kana::{to_fullwidth_ascii, to_halfwidth_katakana, to_katakana};
 pub use key::{Key, KeyEvent, Modifiers, ParseKeyError, parse_key_sequence};
-pub use keymap::{Function, Keymap};
+pub use keymap::{Function, Keymap, ParseFunctionError};
 pub use romaji::RomajiTable;

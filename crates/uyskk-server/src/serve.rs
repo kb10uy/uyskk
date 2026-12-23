@@ -9,11 +9,13 @@ pub fn serve(
     dictionary: &dyn Dictionary,
     settings: &FrontendSettings,
 ) -> io::Result<()> {
+    let mut spoken = VERSION;
     loop {
         let response = match Request::decode(&read_frame(&mut reader)?)? {
-            Request::Hello { version } => Response::Hello {
-                version: version.min(VERSION),
-            },
+            Request::Hello { version } => {
+                spoken = version.min(VERSION);
+                Response::Hello { version: spoken }
+            }
             Request::Lookup(lookup) => match dictionary.lookup(&lookup.key()) {
                 Ok(candidates) => Response::Candidates(candidates),
                 Err(error) => Response::Error(error.to_string()),
@@ -22,7 +24,7 @@ pub fn serve(
             Request::Forget { key, text } => done(dictionary.forget(&key.key(), &Candidate::new(text))),
             Request::Settings => Response::Settings(settings.clone()),
         };
-        write_frame(&mut writer, &response.encode())?;
+        write_frame(&mut writer, &response.encode(spoken))?;
     }
 }
 
@@ -40,7 +42,7 @@ mod tests {
     use std::sync::Mutex;
 
     use uyskk_core::{LookupKey, MemoryDictionary};
-    use uyskk_protocol::{Lookup, OkuriText};
+    use uyskk_protocol::{Lookup, OkuriText, RomajiRule};
 
     use super::*;
 
@@ -106,6 +108,14 @@ mod tests {
             page_size: 5,
             labels: vec!["12345".to_owned()],
             chip_on_focus: false,
+            functions: vec![("commit".to_owned(), vec!["C-j".to_owned(), "C-RET".to_owned()])],
+            conversion_points: vec![('+', ';')],
+            removed_rules: vec!["zl".to_owned()],
+            rules: vec![RomajiRule {
+                input: "ng".to_owned(),
+                output: "ん".to_owned(),
+                next: "g".to_owned(),
+            }],
         }
     }
 
@@ -158,6 +168,22 @@ mod tests {
     fn answers_with_the_settings_of_the_frontend() {
         let (responses, _) = answers(&[Request::Settings], &MemoryDictionary::new());
         assert_eq!(responses, [Response::Settings(settings())]);
+    }
+
+    #[test]
+    fn answers_an_earlier_client_with_the_settings_it_knows() {
+        let mut input = Vec::new();
+        for request in [Request::Hello { version: 3 }, Request::Settings] {
+            write_frame(&mut input, &request.encode()).unwrap();
+        }
+        let mut output = Vec::new();
+        serve(input.as_slice(), &mut output, &MemoryDictionary::new(), &settings()).unwrap_err();
+        let mut reader = output.as_slice();
+        let hello = Response::Hello { version: 3 };
+        assert_eq!(Response::decode(&read_frame(&mut reader).unwrap()).unwrap(), hello);
+        let answer = Response::Settings(settings());
+        assert_eq!(read_frame(&mut reader).unwrap(), answer.encode(3));
+        assert_ne!(answer.encode(3), answer.encode(VERSION));
     }
 
     #[test]

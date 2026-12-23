@@ -354,7 +354,7 @@ mod tests {
     fn greet(stream: &mut File, version: u32) {
         let hello = Request::decode(&read_frame(stream).unwrap()).unwrap();
         assert_eq!(hello, Request::Hello { version: VERSION });
-        write_frame(stream, &Response::Hello { version }.encode()).unwrap();
+        write_frame(stream, &Response::Hello { version }.encode(VERSION)).unwrap();
     }
 
     fn echo(stream: &mut File) {
@@ -363,7 +363,7 @@ mod tests {
                 panic!("expected a lookup");
             };
             let response = Response::Candidates(vec![Candidate::new(lookup.stem)]);
-            write_frame(stream, &response.encode()).unwrap();
+            write_frame(stream, &response.encode(VERSION)).unwrap();
         }
     }
 
@@ -464,7 +464,7 @@ mod tests {
             greet(&mut stream, VERSION);
             let _ = read_frame(&mut stream);
             thread::sleep(Duration::from_millis(300));
-            let _ = write_frame(&mut stream, &Response::Candidates(Vec::new()).encode());
+            let _ = write_frame(&mut stream, &Response::Candidates(Vec::new()).encode(VERSION));
             echo(&mut stream);
         });
         let mut client = Client::connect(&name, TIMEOUT).unwrap();

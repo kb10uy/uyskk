@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -8,7 +9,7 @@ use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
 use uyskk_core::CandidateList;
 use uyskk_dictionary::{DictionaryStack, SkkDictionary};
-use uyskk_protocol::FrontendSettings;
+use uyskk_protocol::{FrontendSettings, RomajiRule};
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -17,6 +18,33 @@ pub struct Settings {
     pub personal_dictionary: Option<PersonalFile>,
     pub candidate_list: CandidateListSettings,
     pub mode_chip: ModeChipSettings,
+    pub keymap: KeymapSettings,
+    pub romaji: RomajiSettings,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct KeymapSettings {
+    pub functions: BTreeMap<String, Vec<String>>,
+    pub conversion_points: BTreeMap<char, char>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct RomajiSettings {
+    pub remove: Vec<String>,
+    pub rules: BTreeMap<String, RuleSettings>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged, expecting = "a string or a table with `output` and `next`")]
+pub enum RuleSettings {
+    Output(String),
+    Continued {
+        output: String,
+        #[serde(default)]
+        next: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -61,6 +89,18 @@ pub struct DictionaryFile {
     pub encoding: Option<String>,
 }
 
+fn rule((input, rule): (&String, &RuleSettings)) -> RomajiRule {
+    let (output, next) = match rule {
+        RuleSettings::Output(output) => (output, ""),
+        RuleSettings::Continued { output, next } => (output, next.as_str()),
+    };
+    RomajiRule {
+        input: input.clone(),
+        output: output.clone(),
+        next: next.to_owned(),
+    }
+}
+
 pub struct Directories {
     pub config: PathBuf,
     pub data: PathBuf,
@@ -81,7 +121,12 @@ impl Directories {
 impl Settings {
     pub fn load(directory: &Path) -> io::Result<Self> {
         match fs::read_to_string(directory.join("config.toml")) {
-            Ok(text) => toml::from_str(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error)),
+            Ok(text) => {
+                let settings: Self =
+                    toml::from_str(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?;
+                settings.frontend().config()?;
+                Ok(settings)
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
         }
@@ -93,6 +138,10 @@ impl Settings {
             page_size: self.candidate_list.page_size,
             labels: self.candidate_list.labels.clone(),
             chip_on_focus: self.mode_chip.on_focus,
+            functions: self.keymap.functions.clone().into_iter().collect(),
+            conversion_points: self.keymap.conversion_points.clone().into_iter().collect(),
+            removed_rules: self.romaji.remove.clone(),
+            rules: self.romaji.rules.iter().map(rule).collect(),
         }
     }
 
@@ -192,10 +241,17 @@ mod tests {
             page_size: 7,
             labels: vec!["asdfjkl".to_owned(), "1234567".to_owned()],
             chip_on_focus: true,
+            functions: Vec::new(),
+            conversion_points: Vec::new(),
+            removed_rules: Vec::new(),
+            rules: Vec::new(),
         };
         assert_eq!(Settings::load(&directory).unwrap().frontend(), defaults);
         fs::write(directory.join("config.toml"), "[candidate_list]\ninline = 0\n").unwrap();
-        let expected = FrontendSettings { inline: 0, ..defaults };
+        let expected = FrontendSettings {
+            inline: 0,
+            ..defaults.clone()
+        };
         assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
         let text = concat!(
             "[candidate_list]\n",
@@ -210,10 +266,80 @@ mod tests {
             page_size: 9,
             labels: vec!["123456789".to_owned()],
             chip_on_focus: false,
+            ..defaults
         };
         assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
         fs::write(directory.join("config.toml"), "[candidate_list]\ninline = -1\n").unwrap();
         assert_eq!(Settings::load(&directory).unwrap_err().kind(), ErrorKind::InvalidData);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_keymap_and_the_romaji_table_reach_the_frontend_as_changes() {
+        let directory = scratch("keymap");
+        let text = concat!(
+            "[keymap.functions]\n",
+            "next_candidate = [\"SPC\", \"TAB\"]\n",
+            "direct_mode = []\n",
+            "[keymap.conversion_points]\n",
+            "\"+\" = \";\"\n",
+            "[romaji]\n",
+            "remove = [\"zl\", \"zh\"]\n",
+            "[romaji.rules]\n",
+            "\";\" = \"っ\"\n",
+            "ng = { output = \"ん\", next = \"g\" }\n",
+            "la = { output = \"ぁ\" }\n",
+        );
+        fs::write(directory.join("config.toml"), text).unwrap();
+        let settings = Settings::load(&directory).unwrap().frontend();
+        let rule = |input: &str, output: &str, next: &str| RomajiRule {
+            input: input.to_owned(),
+            output: output.to_owned(),
+            next: next.to_owned(),
+        };
+        let functions = [
+            ("direct_mode".to_owned(), Vec::new()),
+            ("next_candidate".to_owned(), vec!["SPC".to_owned(), "TAB".to_owned()]),
+        ];
+        assert_eq!(settings.functions, functions);
+        assert_eq!(settings.conversion_points, [('+', ';')]);
+        assert_eq!(settings.removed_rules, ["zl", "zh"]);
+        let rules = [rule(";", "っ", ""), rule("la", "ぁ", ""), rule("ng", "ん", "g")];
+        assert_eq!(settings.rules, rules);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_keymap_or_a_romaji_table_that_the_engine_cannot_follow_is_an_error() {
+        let directory = scratch("unusable");
+        let rejected = [
+            ("[keymap.functions]\njump = [\"a\"]\n", "unknown function: jump"),
+            ("[keymap.functions]\ncommit = [\"Ctrl-j\"]\n", "invalid key: Ctrl-j"),
+            ("[keymap.functions]\ncommit = \"C-j\"\n", "expected a sequence"),
+            (
+                "[keymap.functions]\ncommit = [\"C-j\"]\nenter = [\"C-j\"]\n",
+                "C-j is bound to more than one function",
+            ),
+            (
+                "[keymap.conversion_points]\nSS = \"s\"\n",
+                "too many characters in string",
+            ),
+            ("[romaji.rules]\n\"\" = \"ん\"\n", "a romaji rule has an empty input"),
+            (
+                "[romaji.rules]\nng = [\"ん\", \"g\"]\n",
+                "a string or a table with `output` and `next`",
+            ),
+            (
+                "[romaji.rules]\nng = { next = \"g\" }\n",
+                "a string or a table with `output` and `next`",
+            ),
+        ];
+        for (text, reason) in rejected {
+            fs::write(directory.join("config.toml"), text).unwrap();
+            let error = Settings::load(&directory).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "{text}");
+            assert!(error.to_string().contains(reason), "{text}: {error}");
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

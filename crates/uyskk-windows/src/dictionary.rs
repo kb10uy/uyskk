@@ -158,6 +158,10 @@ mod tests {
             page_size: 5,
             labels: vec!["12345".to_owned()],
             chip_on_focus: false,
+            functions: vec![("commit".to_owned(), vec!["C-j".to_owned()])],
+            conversion_points: vec![('+', ';')],
+            removed_rules: vec!["zl".to_owned()],
+            rules: Vec::new(),
         }
     }
 
@@ -169,7 +173,7 @@ mod tests {
             Request::Forget { key, text } => respond(&format!("forget {} {text}", key.stem)),
             Request::Settings => Response::Settings(settings()),
         };
-        write_frame(stream, &response.encode())
+        write_frame(stream, &response.encode(VERSION))
     }
 
     fn serve(

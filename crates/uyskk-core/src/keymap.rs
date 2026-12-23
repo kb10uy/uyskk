@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, error::Error, fmt, str::FromStr};
 
 use crate::key::{Key, KeyEvent};
 
@@ -22,6 +22,43 @@ pub enum Function {
     Paste,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseFunctionError(String);
+
+impl fmt::Display for ParseFunctionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown function: {}", self.0)
+    }
+}
+
+impl Error for ParseFunctionError {}
+
+impl FromStr for Function {
+    type Err = ParseFunctionError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Ok(match name {
+            "toggle_kana" => Self::ToggleKana,
+            "toggle_halfwidth_katakana" => Self::ToggleHalfwidthKatakana,
+            "direct_mode" => Self::DirectMode,
+            "fullwidth_ascii_mode" => Self::FullwidthAsciiMode,
+            "commit" => Self::Commit,
+            "enter" => Self::Enter,
+            "cancel" => Self::Cancel,
+            "backspace" => Self::Backspace,
+            "next_candidate" => Self::NextCandidate,
+            "previous_candidate" => Self::PreviousCandidate,
+            "next_row" => Self::NextRow,
+            "previous_row" => Self::PreviousRow,
+            "next_page" => Self::NextPage,
+            "previous_page" => Self::PreviousPage,
+            "purge_candidate" => Self::PurgeCandidate,
+            "paste" => Self::Paste,
+            _ => return Err(ParseFunctionError(name.to_owned())),
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Keymap {
     functions: HashMap<KeyEvent, Function>,
@@ -31,6 +68,10 @@ pub struct Keymap {
 impl Keymap {
     pub fn bind(&mut self, key: KeyEvent, function: Function) {
         self.functions.insert(key, function);
+    }
+
+    pub fn unbind(&mut self, function: Function) {
+        self.functions.retain(|_, bound| *bound != function);
     }
 
     pub fn function(&self, key: &KeyEvent) -> Option<Function> {
@@ -119,5 +160,23 @@ mod tests {
         keymap.set_conversion_point(';', 'n');
         assert_eq!(keymap.function(&KeyEvent::new(Key::Tab)), Some(Function::NextCandidate));
         assert_eq!(keymap.conversion_point(';'), Some('n'));
+    }
+
+    #[test]
+    fn a_function_loses_all_its_keys_at_once() {
+        let mut keymap = Keymap::default();
+        keymap.unbind(Function::Cancel);
+        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('g'))), None);
+        assert_eq!(keymap.function(&KeyEvent::new(Key::Escape)), None);
+        assert_eq!(keymap.function(&KeyEvent::ctrl(Key::Char('j'))), Some(Function::Commit));
+    }
+
+    #[test]
+    fn functions_have_names() {
+        assert_eq!("toggle_kana".parse(), Ok(Function::ToggleKana));
+        assert_eq!("fullwidth_ascii_mode".parse(), Ok(Function::FullwidthAsciiMode));
+        assert_eq!("paste".parse(), Ok(Function::Paste));
+        let error = "Commit".parse::<Function>().unwrap_err();
+        assert_eq!(error.to_string(), "unknown function: Commit");
     }
 }

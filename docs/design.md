@@ -111,7 +111,8 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations, or an error message.
 - A learning request carries the same key and the text of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
-- A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list and whether the mode chip appears on focus. A later setting adds a field and a protocol version.
+- A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
+- The keymap and the romaji table travel as the changes that `config.toml` makes, in its own words: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration once when it starts, only to find out whether an engine can follow it.
 - Reloading will be a new kind.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
@@ -129,6 +130,7 @@ What goes wrong in the server is written to a log file, `server.log` in `%LOCALA
 - A dictionary that cannot be read is left out, and so is a line that cannot be parsed. Both are only logged.
 - A personal dictionary that cannot be read refuses to learn, and the frontend shows that at every commit that would have learned.
 - A malformed `config.toml` makes the server refuse every lookup and learning request with the parse error, which the frontend shows. Serving without dictionaries would offer a registration for every word, and learning would go to the default file whatever the configuration meant to name. The settings of the frontend are the defaults then.
+- A keymap or a romaji table that an engine cannot follow is malformed in the same way: an unknown function, a key token that does not parse, a key given to two functions, or a rule without an input.
 
 A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to, and a restarted server brings new ones with the next connection. The text service connects when it is activated and when a context or the thread gains focus, if it is not connected, and otherwise with the first lookup. Until the settings arrive it uses the defaults. It applies them to the engine between keys, without resetting it.
 
@@ -296,6 +298,36 @@ labels = ["asdfjkl", "1234567"]
 [mode_chip]
 on_focus = true
 ```
+
+The keymap and the romaji table are settings of the engine, and `config.toml` holds only what differs from the defaults. [core.md](core.md) lists the functions with their default keys and describes the key tokens and the rules.
+
+```toml
+[keymap.functions]
+next_candidate = ["SPC", "TAB"]
+direct_mode = ["C-l"]
+purge_candidate = []
+
+[keymap.conversion_points]
+"+" = ";"
+```
+
+- A function that is named gets exactly the keys listed, in place of its default keys, and none if the list is empty. A function that is not named keeps its defaults.
+- A key listed for a function is taken from the function that has it by default. Listing one key for two functions is an error.
+- A conversion point is added to the defaults: the key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take a default one away, and a key that is also bound to a function runs the function where it applies.
+
+```toml
+[romaji]
+remove = ["zh", "zj", "zk", "zl"]
+
+[romaji.rules]
+";" = "っ"
+la = "ぁ"
+ng = { output = "ん", next = "g" }
+```
+
+- A rule is added to the default table, or replaces the default rule with the same input. Its value is the output, or a table with the output and the romaji that stays pending after it.
+- `remove` lists the inputs of default rules to drop, and naming one that does not exist does nothing. Rules are added after the removal.
+- A key that a rule starts with still runs its function when nothing is pending, so `la` above needs `l` taken away from `direct_mode`.
 
 On Windows the server reads `config.toml`. The DLL does not read files, because it also runs in sandboxed applications, and gets its settings from the server.
 

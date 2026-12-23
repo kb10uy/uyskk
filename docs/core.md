@@ -113,6 +113,8 @@ Functions apply as follows.
 | `NextPage` | `PageDown`, `Right` | In ▼ |
 | `PreviousPage` | `PageUp`, `Left` | In ▼ |
 
+Written as text, a function has its name in snake case, such as `toggle_kana`. A keymap can take every key away from a function at once, which is how a configuration replaces the default keys.
+
 ### Conversion points
 
 A text input carries a flag saying whether it marks a conversion point. The keymap holds a table from key character to romaji character for the keys that mark one. By default these are the uppercase letters except `L`, `Q`, and `X`, each mapped to its lowercase letter. The state machine never tests for uppercase itself.
@@ -207,6 +209,8 @@ For each character, with the pending romaji followed by the character as the can
 3. Otherwise, the pending romaji is flushed and the character is tried again alone. A character that starts no rule is output unchanged.
 
 Flushing outputs the rule for the pending romaji if there is one and drops it otherwise. `n` becomes `ん` and `k` disappears.
+
+A rule can be added, replaced by another with the same input, or removed. A removed rule takes with it the prefixes that no other rule has.
 
 Katakana and half-width katakana are derived from the hiragana output. `vu` outputs `ゔ`. Dictionaries that spell it `う゛` are normalized by the dictionary layer.
 

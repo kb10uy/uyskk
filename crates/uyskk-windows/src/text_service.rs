@@ -7,8 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use uyskk_core::{CandidateList, Config, Engine, InputMode};
-use uyskk_protocol::FrontendSettings;
+use uyskk_core::{Config, Engine, InputMode};
 use windows::{
     Win32::{
         Foundation::{E_UNEXPECTED, LPARAM, RECT, WPARAM},
@@ -134,23 +133,15 @@ impl TextService {
     }
 }
 
-fn config(settings: FrontendSettings) -> Config {
-    Config {
-        candidate_list: CandidateList {
-            inline: settings.inline as usize,
-            page_size: settings.page_size as usize,
-            labels: settings.labels,
-        },
-        ..Config::default()
-    }
-}
-
 impl TextService_Impl {
     fn adopt_settings(&self, engine: &mut Engine) {
         let state = self.state.get();
         if let Some(settings) = state.dictionary.take_settings() {
             state.chip_on_focus.set(settings.chip_on_focus);
-            engine.set_config(Arc::new(config(settings)));
+            match settings.config() {
+                Ok(config) => engine.set_config(Arc::new(config)),
+                Err(error) => log(&format!("applying the settings failed: {error}")),
+            }
         }
     }
 
