@@ -6,18 +6,23 @@
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/textformatflags.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/event.h>
+#include <fcitx/globalconfig.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputcontextproperty.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
+#include <fcitx/menu.h>
+#include <fcitx/statusarea.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
+#include <fcitx/userinterfacemanager.h>
 
 #include "uyskk.h"
 
@@ -33,29 +38,68 @@ struct SessionDeleter {
 
 using ShelfPointer = std::unique_ptr<UyskkShelf, ShelfDeleter>;
 
+// The engine of one input context, and what Fcitx shows of it.
 class Session : public fcitx::InputContextProperty {
 public:
-    explicit Session(const UyskkShelf *shelf) : session_(uyskk_session_new(shelf)) {}
+    Session(fcitx::Instance *instance, fcitx::InputContext *context, const UyskkShelf *shelf)
+        : instance_(instance), context_(context), session_(uyskk_session_new(shelf)),
+          shownMode_(uyskk_session_mode(session_.get())) {}
 
-    UyskkSession *get() const { return session_.get(); }
+    size_t mode() const { return uyskk_session_mode(session_.get()); }
+
+    bool key(const fcitx::Key &key) {
+        return updateIf(uyskk_session_key(session_.get(), key.sym(), fcitx::Key::keySymToUnicode(key.sym()),
+                                          key.states().toInteger()));
+    }
+
+    void select(size_t row) { updateIf(uyskk_session_select(session_.get(), row)); }
+
+    void turnPage(bool forward) { updateIf(uyskk_session_turn_page(session_.get(), forward)); }
+
+    void setMode(size_t mode) {
+        uyskk_session_set_mode(session_.get(), mode);
+        update();
+    }
+
+    void reset() {
+        uyskk_session_reset(session_.get());
+        update();
+    }
 
 private:
-    std::unique_ptr<UyskkSession, SessionDeleter> session_;
-};
-
-void draw(fcitx::InputContext *context, UyskkSession *session);
-
-// Hand over what the session committed and show its state.
-void update(fcitx::InputContext *context, UyskkSession *session) {
-    if (auto committed = uyskk_session_committed(session).string(); !committed.empty()) {
-        context->commitString(committed);
+    bool updateIf(bool consumed) {
+        if (consumed) {
+            update();
+        }
+        return consumed;
     }
-    draw(context, session);
-}
+
+    // Hand over what the engine committed and show its state.
+    void update() {
+        if (auto committed = uyskk_session_committed(session_.get()).string(); !committed.empty()) {
+            context_->commitString(committed);
+        }
+        draw();
+        if (mode() != shownMode_) {
+            shownMode_ = mode();
+            context_->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+            if (instance_->globalConfig().showInputMethodInformation()) {
+                instance_->showInputMethodInformation(context_);
+            }
+        }
+    }
+
+    void draw();
+
+    fcitx::Instance *instance_;
+    fcitx::InputContext *context_;
+    std::unique_ptr<UyskkSession, SessionDeleter> session_;
+    size_t shownMode_;
+};
 
 class Candidate : public fcitx::CandidateWord {
 public:
-    Candidate(UyskkSession *session, size_t index, const UyskkRow &row)
+    Candidate(Session *session, size_t index, const UyskkRow &row)
         : CandidateWord(fcitx::Text(row.text.string())), session_(session), index_(index) {
         setCustomLabel(fcitx::Text(row.label.string()));
         // A comment of an empty string would still be set apart from the text.
@@ -64,27 +108,22 @@ public:
         }
     }
 
-    // Drawing replaces the list that owns this candidate, so nothing here is used after it.
-    void select(fcitx::InputContext *context) const override {
-        auto *session = session_;
-        if (uyskk_session_select(session, index_)) {
-            update(context, session);
-        }
-    }
+    // This replaces the list that owns the candidate, so nothing here may be used after it.
+    void select(fcitx::InputContext *) const override { session_->select(index_); }
 
 private:
-    UyskkSession *session_;
+    Session *session_;
     size_t index_;
 };
 
 // One page as the engine divides it. The list belongs to the panel of the context that owns the session.
 class Page : public fcitx::CandidateList, public fcitx::PageableCandidateList {
 public:
-    Page(fcitx::InputContext *context, UyskkSession *session, const UyskkPage &page)
-        : context_(context), session_(session), selected_(static_cast<int>(page.selected)),
-          hasPrevious_(page.hasPrevious), hasNext_(page.hasNext) {
+    Page(Session *session, const UyskkSession *source, const UyskkPage &page)
+        : session_(session), selected_(static_cast<int>(page.selected)), hasPrevious_(page.hasPrevious),
+          hasNext_(page.hasNext) {
         for (size_t index = 0; index < page.count; ++index) {
-            candidates_.push_back(std::make_unique<Candidate>(session, index, uyskk_session_row(session, index)));
+            candidates_.push_back(std::make_unique<Candidate>(session, index, uyskk_session_row(source, index)));
         }
         setPageable(this);
     }
@@ -97,30 +136,31 @@ public:
 
     bool hasPrev() const override { return hasPrevious_; }
     bool hasNext() const override { return hasNext_; }
-    void prev() override { turn(false); }
-    void next() override { turn(true); }
     bool usedNextBefore() const override { return true; }
 
-private:
-    // Drawing replaces this list, so nothing here is used after it.
-    void turn(bool forward) {
-        auto *context = context_;
-        auto *session = session_;
-        if ((forward ? hasNext_ : hasPrevious_) && uyskk_session_turn_page(session, forward)) {
-            update(context, session);
+    // These replace the list, so nothing here may be used after them.
+    void prev() override {
+        if (hasPrevious_) {
+            session_->turnPage(false);
+        }
+    }
+    void next() override {
+        if (hasNext_) {
+            session_->turnPage(true);
         }
     }
 
-    fcitx::InputContext *context_;
-    UyskkSession *session_;
+private:
+    Session *session_;
     std::vector<std::unique_ptr<Candidate>> candidates_;
     int selected_;
     bool hasPrevious_;
     bool hasNext_;
 };
 
-void draw(fcitx::InputContext *context, UyskkSession *session) {
-    auto &panel = context->inputPanel();
+void Session::draw() {
+    const auto *session = session_.get();
+    auto &panel = context_->inputPanel();
     panel.reset();
     const auto page = uyskk_session_page(session);
     if (auto text = uyskk_session_preedit(session).string(); !text.empty()) {
@@ -128,7 +168,7 @@ void draw(fcitx::InputContext *context, UyskkSession *session) {
         const auto cursor = page.count > 0 ? 0 : text.size();
         fcitx::Text preedit(std::move(text), fcitx::TextFormatFlag::Underline);
         preedit.setCursor(static_cast<int>(cursor));
-        if (context->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+        if (context_->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
             panel.setClientPreedit(preedit);
         } else {
             panel.setPreedit(preedit);
@@ -136,47 +176,100 @@ void draw(fcitx::InputContext *context, UyskkSession *session) {
     }
     if (page.count > 0) {
         panel.setAuxDown(fcitx::Text(page.position.string()));
-        panel.setCandidateList(std::make_unique<Page>(context, session, page));
+        panel.setCandidateList(std::make_unique<Page>(this, session, page));
     }
-    context->updatePreedit();
-    context->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    context_->updatePreedit();
+    context_->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
+
+using Sessions = fcitx::FactoryFor<Session>;
+
+std::string describe(size_t mode) {
+    return uyskk_mode_glyph(mode).string() + " " + uyskk_mode_name(mode).string();
+}
+
+class ModeItem : public fcitx::Action {
+public:
+    ModeItem(const Sessions &sessions, size_t mode) : sessions_(sessions), mode_(mode) { setCheckable(true); }
+
+    std::string shortText(fcitx::InputContext *) const override { return describe(mode_); }
+    std::string icon(fcitx::InputContext *) const override { return ""; }
+    bool isChecked(fcitx::InputContext *context) const override {
+        return context->propertyFor(&sessions_)->mode() == mode_;
+    }
+    void activate(fcitx::InputContext *context) override { context->propertyFor(&sessions_)->setMode(mode_); }
+
+private:
+    const Sessions &sessions_;
+    size_t mode_;
+};
+
+// Shows the mode of an input context and opens the menu of all modes.
+class ModeStatus : public fcitx::Action {
+public:
+    ModeStatus(const Sessions &sessions, fcitx::UserInterfaceManager &manager) : sessions_(sessions) {
+        for (size_t mode = 0; mode < uyskk_mode_count(); ++mode) {
+            auto &item = items_.emplace_back(std::make_unique<ModeItem>(sessions, mode));
+            manager.registerAction(item.get());
+            menu_.addAction(item.get());
+        }
+        setMenu(&menu_);
+        manager.registerAction("uyskk-mode", this);
+    }
+
+    std::string shortText(fcitx::InputContext *context) const override {
+        return describe(context->propertyFor(&sessions_)->mode());
+    }
+    std::string longText(fcitx::InputContext *) const override { return "入力モード"; }
+    std::string icon(fcitx::InputContext *) const override { return ""; }
+
+private:
+    const Sessions &sessions_;
+    std::vector<std::unique_ptr<ModeItem>> items_;
+    fcitx::Menu menu_;
+};
 
 class Engine : public fcitx::InputMethodEngineV2 {
 public:
     Engine(fcitx::Instance *instance, ShelfPointer shelf)
-        : shelf_(std::move(shelf)), sessions_([this](fcitx::InputContext &) { return new Session(shelf_.get()); }) {
+        : shelf_(std::move(shelf)), sessions_([this, instance](fcitx::InputContext &context) {
+              return new Session(instance, &context, shelf_.get());
+          }),
+          status_(sessions_, instance->userInterfaceManager()) {
         instance->inputContextManager().registerProperty("uyskkSession", &sessions_);
     }
 
+    void activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
+        event.inputContext()->statusArea().addAction(fcitx::StatusGroup::InputMethod, &status_);
+    }
+
     void keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) override {
-        if (event.isRelease()) {
-            return;
-        }
-        auto *context = event.inputContext();
-        auto *session = context->propertyFor(&sessions_)->get();
         // The normalized key would lose whether Shift was applied to a letter pressed with Ctrl.
-        const auto key = event.rawKey();
-        if (!uyskk_session_key(session, key.sym(), fcitx::Key::keySymToUnicode(key.sym()),
-                               key.states().toInteger())) {
-            return;
+        if (!event.isRelease() && session(*event.inputContext()).key(event.rawKey())) {
+            event.filterAndAccept();
         }
-        event.filterAndAccept();
-        update(context, session);
     }
 
     void reset(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &event) override {
-        auto *context = event.inputContext();
-        auto *session = context->propertyFor(&sessions_)->get();
-        uyskk_session_reset(session);
-        draw(context, session);
+        session(*event.inputContext()).reset();
+    }
+
+    std::string subMode(const fcitx::InputMethodEntry &, fcitx::InputContext &context) override {
+        return uyskk_mode_name(session(context).mode()).string();
+    }
+
+    std::string subModeLabelImpl(const fcitx::InputMethodEntry &, fcitx::InputContext &context) override {
+        return uyskk_mode_glyph(session(context).mode()).string();
     }
 
     void save() override { uyskk_shelf_save(shelf_.get()); }
 
 private:
+    Session &session(fcitx::InputContext &context) { return *context.propertyFor(&sessions_); }
+
     ShelfPointer shelf_;
-    fcitx::FactoryFor<Session> sessions_;
+    Sessions sessions_;
+    ModeStatus status_;
 };
 
 class Factory : public fcitx::AddonFactory {

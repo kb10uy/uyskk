@@ -92,8 +92,22 @@ impl Session {
         result.consumed
     }
 
+    pub fn mode(&self) -> InputMode {
+        self.engine.mode()
+    }
+
+    /// Select a mode, which discards what is being composed.
+    pub fn set_mode(&mut self, mode: InputMode) {
+        self.engine.set_mode(mode);
+        self.clear();
+    }
+
     pub fn reset(&mut self) {
         self.engine.reset();
+        self.clear();
+    }
+
+    fn clear(&mut self) {
         self.committed.clear();
         self.preedit.clear();
         self.page = None;

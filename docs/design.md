@@ -311,6 +311,10 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - The candidate list is that of Fcitx, so its theme and font apply. The addon gives it one page at a time as the engine divides it, with the labels, the annotations, and the position of the selected candidate among all candidates above the rows. It asks for a vertical list whatever the setting of Fcitx, since annotations make rows long.
 - While the list is shown the cursor is at the start of the preedit, because Fcitx places the list at the cursor.
 - Clicking a row commits its candidate. The page buttons of the list and the wheel turn the page as choices of the engine, like the keys.
+- The input mode is given to Fcitx as the label of the input method, with the glyphs of the mode chip.
+  - On every change of the mode Fcitx shows the label beside the caret for a second or until the next key, unless its setting for showing the input method on a switch is off. Showing it on focus is a setting of Fcitx too, so `mode_chip.on_focus` has no effect.
+  - The tray shows the icon of uySKK by default and the label if text icons are preferred in the settings of the classic user interface of Fcitx.
+  - The menu of the tray has an entry with the current mode, which opens the five modes. Selecting one discards the preedit.
 - Fcitx asks its addons to save when it exits. The addon saves the personal dictionary then, without the usual delay.
 - Warnings and dictionary errors go to standard error.
 
@@ -318,7 +322,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 
 The test of the crate runs Fcitx inside the test process, with the addon and an input context that records what it receives.
 
-The input mode display, pasting, error notices, reloading the configuration, and an installer are not there yet.
+Pasting, error notices, reloading the configuration, and an installer are not there yet.
 
 ### Configuration files
 

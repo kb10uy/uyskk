@@ -9,7 +9,7 @@
 struct UyskkShelf;
 struct UyskkSession;
 
-// UTF-8 owned by the session, valid until the next call with that session.
+// UTF-8, valid until the next call that changes the session it came from.
 struct UyskkText {
     const char *data;
     size_t length;
@@ -52,4 +52,12 @@ UyskkText uyskk_session_committed(const UyskkSession *session);
 UyskkText uyskk_session_preedit(const UyskkSession *session);
 UyskkPage uyskk_session_page(const UyskkSession *session);
 UyskkRow uyskk_session_row(const UyskkSession *session, size_t row);
+
+// Input modes are numbered from zero in the order of the menu.
+size_t uyskk_mode_count();
+UyskkText uyskk_mode_glyph(size_t mode);
+UyskkText uyskk_mode_name(size_t mode);
+size_t uyskk_session_mode(const UyskkSession *session);
+// Discards what is being composed.
+void uyskk_session_set_mode(UyskkSession *session, size_t mode);
 }

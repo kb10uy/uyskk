@@ -9,6 +9,7 @@
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
@@ -19,6 +20,8 @@
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
+#include <fcitx/menu.h>
+#include <fcitx/statusarea.h>
 
 extern "C" fcitx::AddonFactory *uyskk_addon_factory();
 
@@ -55,9 +58,23 @@ std::string page(const fcitx::InputPanel &panel) {
     return text + "(" + panel.auxDown().toString() + ")";
 }
 
-// Each line of the answer is the key, whether it was accepted, everything committed so far, the preedit, and the
-// page. Instead of a key, `reset`, `click:` with a row, `previous`, and `next` are what the application and the
-// panel of Fcitx do.
+// While Fcitx shows a message: the message, the label, the text of the status area, and the checked items of its menu.
+std::string mode(fcitx::Instance &instance, Field &field) {
+    const auto message = field.inputPanel().overlayMessage().toString();
+    if (message.empty()) {
+        return "";
+    }
+    auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
+    auto text = message + "," + instance.inputMethodLabel(&field) + "," + status->shortText(&field) + ",";
+    for (auto *item : status->menu()->actions()) {
+        text += item->isChecked(&field) ? item->shortText(&field) : "";
+    }
+    return text;
+}
+
+// Each line of the answer is the key, whether it was accepted, everything committed so far, the preedit, the
+// page, and the input mode when it is announced. Instead of a key, `reset`, `click:` with a
+// row, `previous`, `next`, and `mode:` with an item of the menu are what the application and Fcitx itself do.
 std::string type(fcitx::Instance &instance, std::istream &keys) {
     std::ostringstream answer;
     Field field(instance.inputContextManager());
@@ -71,6 +88,9 @@ std::string type(fcitx::Instance &instance, std::istream &keys) {
         } else if (token.starts_with("click:")) {
             const auto list = field.inputPanel().candidateList();
             list->candidate(std::stoi(token.substr(6))).select(&field);
+        } else if (token.starts_with("mode:")) {
+            auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
+            status->menu()->actions().at(std::stoi(token.substr(5)))->activate(&field);
         } else if (token == "previous" || token == "next") {
             const auto list = field.inputPanel().candidateList();
             token == "next" ? list->toPageable()->next() : list->toPageable()->prev();
@@ -79,7 +99,7 @@ std::string type(fcitx::Instance &instance, std::istream &keys) {
             accepted = field.keyEvent(event);
         }
         answer << token << '|' << accepted << '|' << field.committed << '|' << field.preedit << '|'
-               << page(field.inputPanel()) << '\n';
+               << page(field.inputPanel()) << '|' << mode(instance, field) << '\n';
     }
     return answer.str();
 }

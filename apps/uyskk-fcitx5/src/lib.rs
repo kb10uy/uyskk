@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 mod key;
+mod mode;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ use std::{
 use uyskk_core::{Choice, Config, InputMode};
 use uyskk_shelf::{Directories, Shelf};
 
+use mode::MODES;
 use session::Session;
 
 const SAVE_DELAY: Duration = Duration::from_secs(2);
@@ -233,5 +235,40 @@ pub unsafe extern "C" fn uyskk_session_row(session: *const Session, row: usize) 
         label: text(|row| &row.label),
         text: text(|row| &row.text),
         annotation: text(|row| &row.annotation),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn uyskk_mode_count() -> usize {
+    MODES.len()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn uyskk_mode_glyph(mode: usize) -> Text {
+    MODES.get(mode).map_or("", |&mode| mode::glyph(mode)).into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn uyskk_mode_name(mode: usize) -> Text {
+    MODES.get(mode).map_or("", |&mode| mode::name(mode)).into()
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_mode(session: *const Session) -> usize {
+    let current = unsafe { &*session }.mode();
+    MODES.iter().position(|&mode| mode == current).unwrap_or_default()
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_set_mode(session: *mut Session, mode: usize) {
+    let session = unsafe { &mut *session };
+    if let Some(&mode) = MODES.get(mode) {
+        guard((), || session.set_mode(mode));
     }
 }
