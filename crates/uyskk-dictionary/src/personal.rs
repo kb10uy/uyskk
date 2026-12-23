@@ -21,6 +21,7 @@ struct State {
 pub struct PersonalDictionary {
     path: PathBuf,
     state: Mutex<State>,
+    saving: Mutex<()>,
 }
 
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -49,6 +50,7 @@ impl PersonalDictionary {
         Ok(Self {
             path,
             state: Mutex::new(state),
+            saving: Mutex::default(),
         })
     }
 
@@ -57,7 +59,10 @@ impl PersonalDictionary {
     }
 
     /// Write the file if something was learned since the last save.
+    ///
+    /// A save on another thread is waited for, so that the file is complete afterwards.
     pub fn save(&self) -> io::Result<bool> {
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let text = {
             let mut state = self.state();
             if !state.changed {
@@ -231,6 +236,7 @@ mod tests {
         let dictionary = PersonalDictionary {
             path: directory.join("personal.dic"),
             state: Mutex::default(),
+            saving: Mutex::default(),
         };
         dictionary.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         assert!(dictionary.save().is_err());

@@ -67,6 +67,10 @@ impl Learner {
         thread::spawn(move || save_when_quiet(&saved, &received, delay, report));
         Self { dictionary, changes }
     }
+
+    pub fn save(&self) -> io::Result<()> {
+        self.dictionary.save().map(|_| ())
+    }
 }
 
 fn save_wait(elapsed: Duration, delay: Duration) -> Option<Duration> {
@@ -234,6 +238,17 @@ mod tests {
         learner.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         drop(learner);
         assert!(wait_for(&path).contains("かんじ /漢字/\n"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn saves_at_once_when_it_is_asked_to() {
+        let directory = scratch("asked");
+        let path = directory.join("personal.dic");
+        let learner = learner(&path, LONG);
+        learner.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        learner.save().unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("かんじ /漢字/\n"));
         fs::remove_dir_all(directory).unwrap();
     }
 

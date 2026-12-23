@@ -13,11 +13,9 @@ use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_dictionary::DictionaryStack;
 use uyskk_protocol::FrontendSettings;
 
-use learning::{Loading, Refusing, Unavailable};
+use learning::{Learner, Loading, Refusing, Unavailable};
 pub use settings::Directories;
 use settings::Settings;
-
-type Personal = Arc<dyn Dictionary + Send + Sync>;
 
 // Resolve aliases even before the first save creates the file.
 fn personal_key(path: &Path) -> PathBuf {
@@ -43,7 +41,7 @@ pub struct Shelf {
     directories: Directories,
     save_delay: Duration,
     warn: fn(String),
-    personal: Mutex<HashMap<PathBuf, Personal>>,
+    personal: Mutex<HashMap<PathBuf, Arc<Learner>>>,
     served: RwLock<Served>,
 }
 
@@ -87,10 +85,10 @@ impl Shelf {
         })?;
         let path = settings.personal_path(&self.directories);
         let key = personal_key(&path);
-        let learner = match personal.get(&key) {
-            Some(learner) => Arc::clone(learner),
+        let learner: Arc<dyn Dictionary + Send + Sync> = match personal.get(&key) {
+            Some(learner) => learner.clone(),
             None => match learning::open_personal(&path, self.save_delay, self.warn) {
-                Ok(learner) => Arc::clone(personal.entry(key).or_insert(Arc::new(learner))),
+                Ok(learner) => personal.entry(key).or_insert(Arc::new(learner)).clone(),
                 Err(reason) => Arc::new(Unavailable(reason)),
             },
         };
@@ -107,6 +105,16 @@ impl Shelf {
             loading.finish(dictionaries);
         });
         Ok(())
+    }
+
+    /// Save what was learned without waiting for the delay, for a process that is about to exit.
+    pub fn save(&self) {
+        let personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
+        for (path, learner) in &*personal {
+            if let Err(error) = learner.save() {
+                (self.warn)(format!("{}: {error}", path.display()));
+            }
+        }
     }
 }
 
