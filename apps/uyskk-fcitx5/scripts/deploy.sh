@@ -30,4 +30,5 @@ install -Dm644 "$root/assets/icon.svg" "$icon"
 # Caches of the icon theme are out of date once the directory is newer.
 touch "$icons"
 
-echo "Restart Fcitx with: fcitx5 -rd"
+echo "Restart Fcitx to load it: fcitx5 -rd"
+echo "If KWin started Fcitx, as on Plasma Wayland, that does nothing. Log out and in again."
