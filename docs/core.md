@@ -155,7 +155,7 @@ Text input goes through the romaji converter and the result is committed. A conv
 `Abbrev` starts ▽ with an empty reading that is typed literally, to look up words such as `skk`. It first flushes the pending romaji, or commits the candidate in ▼. In a kana ▽ it does not apply, so `/` joins the reading.
 
 - Characters join the reading without romaji conversion. None of them marks a conversion point, so there is no okurigana.
-- `ToggleHalfwidthKatakana` commits the reading in full-width ASCII, as in DDSKK. `ToggleKana` commits it as it is, when it is bound to a key that is not a character.
+- `ToggleHalfwidthKatakana` commits the reading in full-width ASCII, as in DDSKK. `ToggleKana` changes only kana, so it commits an ASCII reading as it is when it is bound to a key that is not a character.
 - Everything else works as in ▽. The reading is still literal after a return from ▼ or from a registration.
 
 ### Okurigana

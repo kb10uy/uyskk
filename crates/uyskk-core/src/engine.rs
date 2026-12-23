@@ -21,7 +21,8 @@ impl InputMode {
         match self {
             Self::Katakana => to_katakana(hiragana),
             Self::HalfwidthKatakana => to_halfwidth_katakana(hiragana),
-            Self::Hiragana | Self::FullwidthAscii | Self::Direct => hiragana.to_owned(),
+            Self::FullwidthAscii => hiragana.chars().map(to_fullwidth_ascii).collect(),
+            Self::Hiragana | Self::Direct => hiragana.to_owned(),
         }
     }
 }
@@ -388,6 +389,10 @@ impl Engine {
         !self.is_idle() || !self.registrations.is_empty()
     }
 
+    fn is_abbrev(&self) -> bool {
+        matches!(&self.state, State::Composing(composing) if composing.abbrev)
+    }
+
     fn dispatch(&self, key: &KeyEvent) -> Dispatch {
         let function = self.config.keymap.function(key);
         let text = key.text();
@@ -428,8 +433,7 @@ impl Engine {
                 _ => Dispatch::Ignore,
             };
         }
-        if let State::Composing(composing) = &self.state
-            && composing.abbrev
+        if self.is_abbrev()
             && let (Key::Char(_), Some(ch)) = (key.key, text)
         {
             return Dispatch::Run(Command::Input { ch, point: false });
@@ -507,24 +511,18 @@ impl Engine {
             Function::Commit | Function::Enter => self.commit(self.mode, result),
             Function::ToggleKana | Function::ToggleHalfwidthKatakana => {
                 let target = match (function, self.mode) {
+                    (Function::ToggleHalfwidthKatakana, _) if self.is_abbrev() => InputMode::FullwidthAscii,
                     (Function::ToggleKana, InputMode::Hiragana) => InputMode::Katakana,
                     (Function::ToggleHalfwidthKatakana, InputMode::Hiragana | InputMode::Katakana) => {
                         InputMode::HalfwidthKatakana
                     }
                     _ => InputMode::Hiragana,
                 };
-                match &mut self.state {
-                    State::Composing(composing) if composing.abbrev => {
-                        if function == Function::ToggleHalfwidthKatakana {
-                            composing.reading = composing.reading.chars().map(to_fullwidth_ascii).collect();
-                        }
-                        self.commit(self.mode, result);
-                    }
-                    State::Composing(_) => self.commit(target, result),
-                    _ => {
-                        self.commit(self.mode, result);
-                        self.mode = target;
-                    }
+                if matches!(self.state, State::Composing(_)) {
+                    self.commit(target, result);
+                } else {
+                    self.commit(self.mode, result);
+                    self.mode = target;
                 }
             }
             Function::HiraganaMode => {
@@ -598,14 +596,12 @@ impl Engine {
         if matches!(self.state, State::Selecting(_)) {
             self.commit(self.mode, result);
         }
-        if let State::Composing(composing) = &mut self.state
-            && composing.abbrev
-        {
-            composing.reading.push(ch);
-            return;
-        }
 
-        let kana = self.config.romaji.feed(&mut self.pending, ch);
+        let kana = if self.is_abbrev() {
+            ch.to_string()
+        } else {
+            self.config.romaji.feed(&mut self.pending, ch)
+        };
         let complete = self.pending.is_empty();
         let ready = match &mut self.state {
             State::Normal if !point => {
