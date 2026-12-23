@@ -1,22 +1,15 @@
 #![cfg(windows)]
 
 mod clipboard;
-mod compartment;
 pub mod dictionary;
-mod display_attribute;
 mod identity;
-mod indicator;
 mod key;
 pub mod mode;
 mod register;
-mod scope;
 mod server;
-mod text_service;
-#[cfg(test)]
-mod text_store;
 mod thread_bound;
+mod tsf;
 pub mod ui;
-mod ui_element;
 
 pub use ui::{candidate_window, candidates, chip, drawing, notice, placement};
 
@@ -42,7 +35,7 @@ use windows::{
     core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, Ref, Result, implement},
 };
 
-use crate::text_service::TextService;
+use crate::tsf::TextService;
 
 static MODULE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 

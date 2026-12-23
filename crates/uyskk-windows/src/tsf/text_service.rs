@@ -37,6 +37,13 @@ use windows::{
     core::{BOOL, ComObject, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement},
 };
 
+use super::{
+    compartment::{self, Compartment, Subscription},
+    display_attribute,
+    indicator::Indicator,
+    scope,
+    ui_element::CandidateListElement,
+};
 use crate::ui::{
     candidate_window::CandidateWindow,
     candidates::Page,
@@ -45,16 +52,7 @@ use crate::ui::{
     notice::{self, Notice},
     placement,
 };
-use crate::{
-    clipboard,
-    compartment::{self, Compartment, Subscription},
-    dictionary::ServerDictionary,
-    display_attribute, guard,
-    indicator::Indicator,
-    key, log, mode, scope, server,
-    thread_bound::ThreadBound,
-    ui_element::CandidateListElement,
-};
+use crate::{clipboard, dictionary::ServerDictionary, guard, key, log, mode, server, thread_bound::ThreadBound};
 
 mod activation;
 mod candidate_ui;
@@ -530,7 +528,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{
+    use crate::tsf::{
         text_store::Store,
         ui_element::testing::{Event, page, seen, thread_manager, watch},
     };

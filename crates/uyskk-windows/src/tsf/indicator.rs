@@ -23,11 +23,11 @@ use windows::{
     core::{BOOL, BSTR, ComObject, Error, GUID, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement},
 };
 
+use super::TextService;
 use crate::{
     guard,
     identity::CLSID,
     mode::{self, MODES},
-    text_service::TextService,
     thread_bound::ThreadBound,
     ui::drawing::{Factories, rgb, taskbar_is_light},
     ui::icon::glyph_icon,
