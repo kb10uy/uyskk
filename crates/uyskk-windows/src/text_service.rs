@@ -42,7 +42,7 @@ use crate::{
     candidates::Page,
     chip::ModeChip,
     clipboard,
-    compartment::{self, Compartment},
+    compartment::{self, Compartment, Subscription},
     dictionary::ServerDictionary,
     display_attribute,
     drawing::Factories,
@@ -59,16 +59,34 @@ struct Activation {
     thread_manager: ITfThreadMgr,
     client_id: u32,
     input_attribute: u32,
-    focus_cookie: u32,
-    thread_cookie: u32,
+    _focus: Subscription,
+    _thread: Subscription,
+    keystrokes: Option<ITfKeystrokeMgr>,
     open: Compartment,
     conversion: Compartment,
     indicator: Option<ComObject<Indicator>>,
 }
 
+impl Drop for Activation {
+    fn drop(&mut self) {
+        if let Some(indicator) = &self.indicator {
+            indicator.detach();
+            let item: ITfLangBarItemButton = indicator.to_interface();
+            if let Ok(items) = self.thread_manager.cast::<ITfLangBarItemMgr>() {
+                let _ = unsafe { items.RemoveItem(&item) };
+            }
+        }
+        if let Some(keys) = &self.keystrokes
+            && let Err(error) = unsafe { keys.UnadviseKeyEventSink(self.client_id) }
+        {
+            log(&format!("removing the key sink failed: {error}"));
+        }
+    }
+}
+
 struct LayoutWatch {
     context: ITfContext,
-    cookie: u32,
+    _watch: Subscription,
 }
 
 struct Listing {
@@ -607,21 +625,17 @@ impl TextService_Impl {
         }
         self.unwatch_layout();
         let sink: IUnknown = self.to_interface();
-        let cookie = unsafe { context.cast::<ITfSource>()?.AdviseSink(&ITfTextLayoutSink::IID, &sink) }?;
+        let watch = Subscription::new(&context.cast()?, &ITfTextLayoutSink::IID, &sink)?;
         *state.layout_watch.borrow_mut() = Some(LayoutWatch {
             context: context.clone(),
-            cookie,
+            _watch: watch,
         });
         Ok(())
     }
 
     fn unwatch_layout(&self) {
-        let Some(watch) = self.state.get().layout_watch.borrow_mut().take() else {
-            return;
-        };
-        if let Ok(source) = watch.context.cast::<ITfSource>() {
-            let _ = unsafe { source.UnadviseSink(watch.cookie) };
-        }
+        let watch = self.state.get().layout_watch.borrow_mut().take();
+        drop(watch);
     }
 
     fn conceal_candidates(&self) {
@@ -718,17 +732,17 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let (input_attribute, focus_cookie, thread_cookie) = unsafe {
                 let categories: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
                 let input_attribute = categories.RegisterGUID(&display_attribute::INPUT)?;
-                keystrokes.AdviseKeyEventSink(client_id, &key_sink, true)?;
                 let source: ITfSource = thread_manager.cast()?;
                 (
                     input_attribute,
-                    source.AdviseSink(&ITfThreadFocusSink::IID, &sink)?,
-                    source.AdviseSink(&ITfThreadMgrEventSink::IID, &sink)?,
+                    Subscription::new(&source, &ITfThreadFocusSink::IID, &sink)?,
+                    Subscription::new(&source, &ITfThreadMgrEventSink::IID, &sink)?,
                 )
             };
             let compartments: ITfCompartmentMgr = thread_manager.cast()?;
             let open = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &sink)?;
             let conversion = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &sink)?;
+            unsafe { keystrokes.AdviseKeyEventSink(client_id, &key_sink, true) }?;
             let indicator = self
                 .add_indicator(&thread_manager)
                 .inspect_err(|error| log(&format!("adding the tray indicator failed: {error}")))
@@ -737,8 +751,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 thread_manager,
                 client_id,
                 input_attribute,
-                focus_cookie,
-                thread_cookie,
+                _focus: focus_cookie,
+                _thread: thread_cookie,
+                keystrokes: Some(keystrokes),
                 open,
                 conversion,
                 indicator,
@@ -757,28 +772,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             state.allowed_context.borrow_mut().take();
             state.engine.borrow_mut().reset();
             state.input.replace(Rc::default());
-            let Some(activation) = state.activation.borrow_mut().take() else {
-                return Ok(());
-            };
-            if let Some(indicator) = &activation.indicator {
-                indicator.detach();
-                let item: ITfLangBarItemButton = indicator.to_interface();
-                if let Ok(items) = activation.thread_manager.cast::<ITfLangBarItemMgr>() {
-                    let _ = unsafe { items.RemoveItem(&item) };
-                }
-            }
-            let compartments = activation.open.unwatch().and(activation.conversion.unwatch());
-            unsafe {
-                let source: ITfSource = activation.thread_manager.cast()?;
-                let focus = source
-                    .UnadviseSink(activation.focus_cookie)
-                    .and(source.UnadviseSink(activation.thread_cookie));
-                let keystrokes: ITfKeystrokeMgr = activation.thread_manager.cast()?;
-                keystrokes
-                    .UnadviseKeyEventSink(activation.client_id)
-                    .and(focus)
-                    .and(compartments)
-            }
+            let activation = state.activation.borrow_mut().take();
+            drop(activation);
+            Ok(())
         })
     }
 }
@@ -1057,8 +1053,9 @@ mod tests {
                 thread_manager: thread_manager.clone(),
                 client_id,
                 input_attribute: 0,
-                focus_cookie: unsafe { source.AdviseSink(&ITfThreadFocusSink::IID, &sink) }.unwrap(),
-                thread_cookie: unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &sink) }.unwrap(),
+                keystrokes: None,
+                _focus: Subscription::new(&source, &ITfThreadFocusSink::IID, &sink).unwrap(),
+                _thread: Subscription::new(&source, &ITfThreadMgrEventSink::IID, &sink).unwrap(),
                 open: watch(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE),
                 conversion: watch(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION),
                 indicator: None,

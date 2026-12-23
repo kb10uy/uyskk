@@ -17,10 +17,33 @@ pub fn is_set(manager: &ITfCompartmentMgr, id: &GUID) -> bool {
     .is_some_and(|value| value != 0)
 }
 
+pub struct Subscription {
+    source: ITfSource,
+    cookie: u32,
+}
+
+impl Subscription {
+    pub fn new(source: &ITfSource, id: &GUID, sink: &IUnknown) -> Result<Self> {
+        let cookie = unsafe { source.AdviseSink(id, sink) }?;
+        Ok(Self {
+            source: source.clone(),
+            cookie,
+        })
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Err(error) = unsafe { self.source.UnadviseSink(self.cookie) } {
+            crate::log(&format!("removing a sink failed: {error}"));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Compartment {
     compartment: ITfCompartment,
-    cookie: u32,
+    _watch: std::rc::Rc<Subscription>,
 }
 
 impl Compartment {
@@ -28,8 +51,11 @@ impl Compartment {
         unsafe {
             let compartment = manager.GetCompartment(id)?;
             let source: ITfSource = compartment.cast()?;
-            let cookie = source.AdviseSink(&ITfCompartmentEventSink::IID, sink)?;
-            Ok(Self { compartment, cookie })
+            let watch = Subscription::new(&source, &ITfCompartmentEventSink::IID, sink)?;
+            Ok(Self {
+                compartment,
+                _watch: std::rc::Rc::new(watch),
+            })
         }
     }
 
@@ -45,9 +71,5 @@ impl Compartment {
             return Ok(());
         }
         unsafe { self.compartment.SetValue(client_id, &VARIANT::from(value as i32)) }
-    }
-
-    pub fn unwatch(&self) -> Result<()> {
-        unsafe { self.compartment.cast::<ITfSource>()?.UnadviseSink(self.cookie) }
     }
 }
