@@ -82,6 +82,11 @@ public:
         update();
     }
 
+    void fetch() {
+        uyskk_session_update(session_.get());
+        update();
+    }
+
     void reset() {
         uyskk_session_reset(session_.get());
         update();
@@ -263,11 +268,23 @@ private:
     const Sessions &sessions_;
 };
 
-// Shows the mode of an input context and opens the menu of all modes and the reload.
+class UpdateItem : public fcitx::Action {
+public:
+    explicit UpdateItem(const Sessions &sessions) : sessions_(sessions) {}
+
+    std::string shortText(fcitx::InputContext *) const override { return "辞書を更新"; }
+    std::string icon(fcitx::InputContext *) const override { return "system-software-update"; }
+    void activate(fcitx::InputContext *context) override { context->propertyFor(&sessions_)->fetch(); }
+
+private:
+    const Sessions &sessions_;
+};
+
+// Shows the mode of an input context and opens the menu of all modes, the reload, and the update.
 class ModeStatus : public fcitx::Action {
 public:
     ModeStatus(const Sessions &sessions, fcitx::UserInterfaceManager &manager)
-        : sessions_(sessions), reload_(sessions) {
+        : sessions_(sessions), reload_(sessions), update_(sessions) {
         for (size_t mode = 0; mode < uyskk_mode_count(); ++mode) {
             auto &item = items_.emplace_back(std::make_unique<ModeItem>(sessions, mode));
             manager.registerAction(item.get());
@@ -278,6 +295,8 @@ public:
         menu_.addAction(&separator_);
         manager.registerAction(&reload_);
         menu_.addAction(&reload_);
+        manager.registerAction(&update_);
+        menu_.addAction(&update_);
         setMenu(&menu_);
         manager.registerAction(UYSKK_NAME "-mode", this);
     }
@@ -293,6 +312,7 @@ private:
     std::vector<std::unique_ptr<ModeItem>> items_;
     fcitx::SimpleAction separator_;
     ReloadItem reload_;
+    UpdateItem update_;
     fcitx::Menu menu_;
 };
 

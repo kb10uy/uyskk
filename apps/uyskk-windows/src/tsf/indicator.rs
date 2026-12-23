@@ -37,6 +37,8 @@ const NAME: &str = "uySKK";
 const SINK_COOKIE: u32 = 1;
 const RELOAD: usize = MODES.len() + 1;
 const RELOAD_LABEL: &str = "設定を再読み込み";
+const UPDATE: usize = MODES.len() + 2;
+const UPDATE_LABEL: &str = "辞書を更新";
 const BLACK: u32 = 0x000000;
 const WHITE: u32 = 0xffffff;
 
@@ -98,7 +100,8 @@ impl Indicator_Impl {
             });
             let filled = modes
                 .and_then(|()| AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()))
-                .and_then(|()| AppendMenuW(menu, MF_STRING, RELOAD, &HSTRING::from(RELOAD_LABEL)));
+                .and_then(|()| AppendMenuW(menu, MF_STRING, RELOAD, &HSTRING::from(RELOAD_LABEL)))
+                .and_then(|()| AppendMenuW(menu, MF_STRING, UPDATE, &HSTRING::from(UPDATE_LABEL)));
             let chosen = filled.map(|()| {
                 TrackPopupMenuEx(
                     menu,
@@ -170,6 +173,8 @@ impl ITfLangBarItemButton_Impl for Indicator_Impl {
         guard(|| {
             if id as usize == RELOAD {
                 self.service()?.reload();
+            } else if id as usize == UPDATE {
+                self.service()?.update_dictionaries();
             } else if let Some(mode) = (id as usize).checked_sub(1).and_then(|index| MODES.get(index)) {
                 self.service()?.switch_mode(*mode, None);
             }

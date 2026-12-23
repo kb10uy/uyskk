@@ -60,6 +60,19 @@ DDSKK, CorvusSKK, AquaSKK, and macSKK already record this in personal dictionari
 
 Lisp in existing dictionaries is not run. A candidate that reads as a Lisp call, `(` followed by a lowercase symbol that contains `-` or takes arguments, as in `(skk-current-date)`, is left out, while `(株)` and `(T_T)` stay text. `concat` strings are still decoded, and `(lua …)` calls follow the rules for Lua above.
 
+### Dictionaries from a URL
+
+A dictionary can be named by a URL instead of a path. The process that owns the dictionaries, the server on Windows and the addon in Fcitx 5, fetches it once and reads it from the cache from then on.
+
+- Only an `https` URL is fetched, and a redirect to anything else is refused. A file is at most 64 MiB, both as it is sent and unpacked, and a fetch has two minutes. The `User-Agent` of a request is `uyskk/` followed by the version.
+- A gzip file is unpacked. It is recognized by its first bytes and not by its name. Archives of several files are not read.
+- The cache is `dictionaries/` in the cache directory, `%LOCALAPPDATA%\uySKK\` on Windows and `$XDG_CACHE_HOME/uySKK/`, or `~/.cache/uySKK/`, on other platforms. A file is named by the SHA-256 of its URL. What is fetched is written beside the file and renamed over it once it is whole, so a fetch that fails leaves the file as it was. An empty answer is a failure.
+- A dictionary that is not in the cache is fetched in the background when the configuration is read. The other dictionaries answer meanwhile, and it joins them once it has arrived.
+- Reading the configuration again fetches nothing that is in the cache. Only an update does, which the frontends have in their menus. It sends the `ETag` and the `Last-Modified` of the last answer, and the dictionaries are loaded again only if the contents of one have changed.
+- A URL is asked at most once a minute, whoever asks. Any client of the server can ask for a reload or an update, a sandboxed application included, and must not be able to make the server send requests as fast as it likes. A request that comes sooner gets the outcome of the last one.
+- A fetch that fails is logged, and the dictionary stays as it was in the cache, or left out. In Fcitx 5 the reason is also shown once, like that of a dictionary that could not be read.
+- Such a dictionary cannot have a Lua file. Its entries would call the functions of a local file with arguments that the host of the dictionary chooses.
+
 ### Personal dictionary
 
 Learning and registration write to one personal dictionary, which has the highest priority among the dictionaries.
@@ -174,6 +187,7 @@ Messages are frames of a four-byte length and a body of 1 MiB at most. The body 
 - Until version 8 the answer carried the changes to the defaults instead. A client of an earlier version gets the same keymap, since the keys of every function replace its defaults, and the romaji table as all the rules with the inputs of the default rules that are gone. It gets none of the settings that version 8 added.
 - A frontend older than the server may not know a function or a key that the server accepted, or may refuse a key that two functions share. It logs that and keeps the configuration it has, the candidate list included.
 - A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server one load of its dictionaries at a time, however often it is asked, and gives the client nothing.
+- An update request has no fields either and was added in version 9. The server starts to fetch the dictionaries that have a URL again and answers at once that it has, or that no dictionary has one. The fetch runs on a thread of its own, one at a time, and a request that arrives meanwhile is followed by one more run.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
 
@@ -335,13 +349,13 @@ The mode chip appears beside the caret.
 - It disappears after `chip_duration_ms`, 1.2 seconds by default, or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session.
 - It is not animated and passes mouse input through to the application.
 
-A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way. It takes the place of the chip, and disappears after five seconds or on the next key. Errors are shown as the server or the OS words them.
+A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way, and so is the start of an update of the dictionaries. It takes the place of the chip, and disappears after five seconds or on the next key. Errors are shown as the server or the OS words them.
 
 The tray indicator is a language bar button registered as `GUID_LBI_INPUTMODE`.
 
 - The icon is the glyph in one color, black or white to match the taskbar. Full-width ASCII and direct mode differ only in glyph width.
 - Icons are drawn at run time with DirectWrite, sharing code with the chip, in a semibold weight at the size of a small icon. If they are illegible at 100% scale, hand-tuned icon files replace them. The profile icon is a static resource.
-- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes and, below them, the reload of the configuration. The service shows it itself as a popup menu.
+- A left click switches direct mode to hiragana and any other mode to direct. A right click opens a menu of the five modes and, below them, the reload of the configuration and the update of the dictionaries that have a URL. The service shows it itself as a popup menu.
 - The tooltip reads `uySKK - ` followed by the mode name.
 
 The frontend mirrors the input mode in the TSF compartments and applies changes that the OS makes to them.
@@ -381,7 +395,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
   - The error of a lookup or of learning. A malformed `config.toml` shows this way too, since it makes every lookup fail.
   - A dictionary that could not be read when the configuration was read. It is shown once, when a conversion shows a candidate or starts a registration, because typing would dismiss it at once.
   - The outcome of a reload.
-- The menu of the input modes has the reload of the configuration below them. The dictionaries are replaced for all input contexts, and the addon waits for them to be loaded, so the next key converts with them. Each engine takes the new keymap, romaji table, and candidate list with its next key. A page that is shown stays as it is until then, so that a click selects the row that was drawn.
+- The menu of the input modes has the reload of the configuration and the update of the dictionaries that have a URL below them. After a reload the dictionaries are replaced for all input contexts, and the addon waits for them to be loaded, so the next key converts with them. It does not wait for a fetch, which replaces them again when it ends. Each engine takes the new keymap, romaji table, and candidate list with its next key. A page that is shown stays as it is until then, so that a click selects the row that was drawn.
 - For a key that the engine says pastes, the addon takes the latest text from the clipboard addon of Fcitx, which follows the clipboard of the desktop. Without that addon nothing is pasted.
 - Warnings and errors also go to standard error. A line of a dictionary that cannot be parsed and a personal dictionary that cannot be saved are only reported there.
 
@@ -407,11 +421,15 @@ The personal dictionary is `personal.dic` in the data directory: `%APPDATA%\uySK
 path = "D:/sync/personal.dic"
 ```
 
-Dictionaries are listed in priority order, lowest first. A relative path is relative to the configuration directory. The encoding is detected when it is not given. `lua` names the Lua file of a dictionary, as [Lua in dictionary entries](#lua-in-dictionary-entries) describes.
+Dictionaries are listed in priority order, lowest first. Each has a `path` or a `url`. A relative path is relative to the configuration directory, and a URL is fetched as [Dictionaries from a URL](#dictionaries-from-a-url) describes. The encoding is detected when it is not given. `lua` names the Lua file of a dictionary with a path, as [Lua in dictionary entries](#lua-in-dictionary-entries) describes.
 
 ```toml
 [[dictionaries]]
 path = "C:/dictionaries/SKK-JISYO.L"
+encoding = "euc-jp"
+
+[[dictionaries]]
+url = "https://skk-dev.github.io/dict/SKK-JISYO.jinmei.gz"
 encoding = "euc-jp"
 ```
 

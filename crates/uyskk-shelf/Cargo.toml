@@ -9,8 +9,11 @@ repository.workspace = true
 
 [dependencies]
 etcetera = "0.11"
+flate2 = "1"
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 uyskk-core.workspace = true
 uyskk-dictionary.workspace = true
 uyskk-lua.workspace = true

@@ -10,6 +10,8 @@ pub trait Service {
     fn settings(&self) -> FrontendSettings;
 
     fn reload(&self) -> Result<(), String>;
+
+    fn update(&self) -> Result<(), String>;
 }
 
 impl Service for Shelf {
@@ -23,6 +25,10 @@ impl Service for Shelf {
 
     fn reload(&self) -> Result<(), String> {
         Shelf::reload(self)
+    }
+
+    fn update(&self) -> Result<(), String> {
+        Shelf::update(self)
     }
 }
 
@@ -43,6 +49,7 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
             Request::Forget { key, text, source } => done(dictionary.forget(&key.key(), &chosen(text, source))),
             Request::Settings => Response::Settings(service.settings()),
             Request::Reload => done(service.reload()),
+            Request::Update => done(service.update()),
             Request::Complete { prefix } if prefix.is_empty() => Response::Readings(Vec::new()),
             Request::Complete { prefix } => match dictionary.complete(&prefix) {
                 Ok(readings) => Response::Readings(readings),
@@ -182,6 +189,10 @@ mod tests {
         fn reload(&self) -> Result<(), String> {
             self.1.lock().unwrap().pop().unwrap()
         }
+
+        fn update(&self) -> Result<(), String> {
+            self.1.lock().unwrap().pop().unwrap()
+        }
     }
 
     fn answers(requests: &[Request], dictionary: &dyn Dictionary) -> (Vec<Response>, io::Error) {
@@ -276,6 +287,17 @@ mod tests {
         *service.1.lock().unwrap() = vec![Err("config.toml: malformed".to_owned()), Ok(())];
         let (responses, _) = answers_of(&[Request::Reload, Request::Reload], &service);
         let failure = Response::Error("config.toml: malformed".to_owned());
+        assert_eq!(responses, [Response::Done, failure]);
+        assert!(service.1.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fetches_the_dictionaries_again_and_says_whether_it_started() {
+        let dictionary = MemoryDictionary::new();
+        let service = Fixed::new(&dictionary);
+        *service.1.lock().unwrap() = vec![Err("no dictionary has a `url`".to_owned()), Ok(())];
+        let (responses, _) = answers_of(&[Request::Update, Request::Update], &service);
+        let failure = Response::Error("no dictionary has a `url`".to_owned());
         assert_eq!(responses, [Response::Done, failure]);
         assert!(service.1.lock().unwrap().is_empty());
     }

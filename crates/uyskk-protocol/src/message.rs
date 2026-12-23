@@ -9,7 +9,7 @@ use uyskk_core::{
     SelectionBackspace,
 };
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 pub const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
@@ -19,6 +19,7 @@ const FORGET: u8 = 4;
 const SETTINGS: u8 = 5;
 const RELOAD: u8 = 6;
 const COMPLETE: u8 = 7;
+const UPDATE: u8 = 8;
 const CANDIDATES: u8 = 2;
 const ERROR: u8 = 3;
 const DONE: u8 = 4;
@@ -188,6 +189,7 @@ pub enum Request {
     },
     Settings,
     Reload,
+    Update,
     Complete {
         prefix: String,
     },
@@ -347,6 +349,7 @@ impl Request {
             }
             Self::Settings => body.push(SETTINGS),
             Self::Reload => body.push(RELOAD),
+            Self::Update => body.push(UPDATE),
             Self::Complete { prefix } => {
                 body.push(COMPLETE);
                 put_text(&mut body, prefix);
@@ -381,6 +384,7 @@ impl Request {
             },
             SETTINGS => Self::Settings,
             RELOAD => Self::Reload,
+            UPDATE => Self::Update,
             COMPLETE => Self::Complete { prefix: fields.text()? },
             _ => return Err(invalid("unknown request")),
         };
@@ -649,6 +653,7 @@ mod tests {
             },
             Request::Settings,
             Request::Reload,
+            Request::Update,
             Request::Complete {
                 prefix: "かん".to_owned(),
             },
@@ -669,7 +674,7 @@ mod tests {
             ..Candidate::new("三")
         };
         let responses = [
-            Response::Hello { version: 8 },
+            Response::Hello { version: 9 },
             Response::Candidates(Vec::new()),
             Response::Candidates(vec![Candidate::new("漢字"), annotated, Candidate::new(""), generated]),
             Response::Error("辞書を読めません".to_owned()),

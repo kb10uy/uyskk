@@ -1,3 +1,4 @@
+mod fetch;
 mod learning;
 mod rule;
 mod settings;
@@ -7,9 +8,9 @@ use std::{
     mem,
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, PoisonError, RwLock},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
@@ -19,6 +20,8 @@ use uyskk_protocol::FrontendSettings;
 use learning::{Learner, Loading, ReadOnly, Refusing, Unavailable};
 pub use settings::Directories;
 use settings::{OkuriganaMatch, Settings};
+
+const FETCH_INTERVAL: Duration = Duration::from_secs(60);
 
 // Resolve aliases even before the first save creates the file.
 fn personal_key(path: &Path) -> PathBuf {
@@ -41,8 +44,9 @@ struct Served {
     unread: Mutex<Vec<String>>,
 }
 
+#[derive(Clone)]
 struct Job {
-    settings: Settings,
+    settings: Arc<Settings>,
     learner: Arc<dyn Dictionary + Send + Sync>,
 }
 
@@ -50,21 +54,60 @@ struct Job {
 struct Queue {
     loading: bool,
     next: Option<Job>,
+    latest: Option<Job>,
+}
+
+#[derive(Default)]
+struct Fetching {
+    running: bool,
+    pending: Option<bool>,
+    attempts: HashMap<String, (Instant, Option<String>)>,
+    failures: Vec<String>,
 }
 
 struct Shared {
+    directories: Directories,
+    warn: fn(String),
+    fetch_interval: Duration,
     served: RwLock<Served>,
     queue: Mutex<Queue>,
     settled: Condvar,
+    fetching: Mutex<Fetching>,
 }
 
 impl Shared {
-    fn load(&self, mut job: Job, directory: &Path, warn: fn(String)) {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn fetching(&self) -> MutexGuard<'_, Fetching> {
+        self.fetching.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enqueue(self: &Arc<Self>, job: Job) -> Result<(), String> {
+        let mut queue = self.queue();
+        if queue.loading {
+            queue.next = Some(job.clone());
+        } else {
+            let shared = Arc::clone(self);
+            let first = job.clone();
+            thread::Builder::new()
+                .spawn(move || shared.load(first))
+                .map_err(|error| format!("the dictionaries cannot be loaded: {error}"))?;
+            queue.loading = true;
+        }
+        queue.latest = Some(job);
+        Ok(())
+    }
+
+    fn load(&self, mut job: Job) {
         loop {
-            let opened = panic::catch_unwind(AssertUnwindSafe(|| job.settings.open_dictionaries(directory, warn)));
+            let opened = panic::catch_unwind(AssertUnwindSafe(|| {
+                job.settings.open_dictionaries(&self.directories, self.warn)
+            }));
             let (mut dictionaries, unread) = opened.unwrap_or_else(|_| {
                 let reason = "the dictionaries could not be loaded".to_owned();
-                warn(reason.clone());
+                (self.warn)(reason.clone());
                 let mut refusing = DictionaryStack::default();
                 refusing.push(Refusing(reason));
                 (refusing, Vec::new())
@@ -79,7 +122,7 @@ impl Shared {
             served.unread = Mutex::new(unread);
             drop(served);
             drop(replaced);
-            let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut queue = self.queue();
             match queue.next.take() {
                 Some(next) => job = next,
                 None => {
@@ -90,25 +133,103 @@ impl Shared {
             }
         }
     }
+
+    fn start_fetching(self: &Arc<Self>, refresh: bool) {
+        let mut fetching = self.fetching();
+        if fetching.running {
+            fetching.pending = Some(fetching.pending.unwrap_or(false) || refresh);
+            return;
+        }
+        let shared = Arc::clone(self);
+        match thread::Builder::new().spawn(move || shared.fetch(refresh)) {
+            Ok(_) => fetching.running = true,
+            Err(error) => (self.warn)(format!("the dictionaries cannot be fetched: {error}")),
+        }
+    }
+
+    fn fetch(self: &Arc<Self>, mut refresh: bool) {
+        let agent = fetch::agent();
+        loop {
+            let latest = self.queue().latest.clone();
+            let urls: Vec<String> = latest
+                .iter()
+                .flat_map(|job| job.settings.urls())
+                .map(str::to_owned)
+                .collect();
+            let mut changed = false;
+            let mut failures = Vec::new();
+            for url in urls {
+                let cache = fetch::cache_path(&self.directories.cache, &url);
+                if !refresh && cache.exists() {
+                    continue;
+                }
+                let recent = self.fetching().attempts.get(&url).and_then(|(at, failure)| {
+                    let recent = at.elapsed() < self.fetch_interval;
+                    recent.then(|| failure.clone())
+                });
+                let failure = recent.unwrap_or_else(|| {
+                    let fetched = panic::catch_unwind(AssertUnwindSafe(|| fetch::fetch(&agent, &url, &cache)));
+                    let failure = match fetched {
+                        Ok(Ok(fetched)) => {
+                            changed |= fetched;
+                            None
+                        }
+                        Ok(Err(error)) => Some(format!("{url}: {error}")),
+                        Err(_) => Some(format!("{url}: the dictionary could not be fetched")),
+                    };
+                    if let Some(reason) = &failure {
+                        (self.warn)(reason.clone());
+                    }
+                    let attempt = (Instant::now(), failure.clone());
+                    self.fetching().attempts.insert(url, attempt);
+                    failure
+                });
+                failures.extend(failure);
+            }
+            let latest = self.queue().latest.clone();
+            if let Some(job) = latest.filter(|_| changed)
+                && let Err(reason) = self.enqueue(job)
+            {
+                (self.warn)(reason);
+            }
+            let mut fetching = self.fetching();
+            fetching.failures = failures;
+            match fetching.pending.take() {
+                Some(next) => refresh = next,
+                None => {
+                    fetching.running = false;
+                    return;
+                }
+            }
+        }
+    }
 }
 
 pub struct Shelf {
-    directories: Directories,
     save_delay: Duration,
-    warn: fn(String),
     personal: Mutex<HashMap<PathBuf, Arc<Learner>>>,
     shared: Arc<Shared>,
 }
 
 impl Shelf {
     pub fn open(directories: Directories, save_delay: Duration, warn: fn(String)) -> Self {
+        Self::open_fetching_every(FETCH_INTERVAL, directories, save_delay, warn)
+    }
+
+    fn open_fetching_every(
+        fetch_interval: Duration,
+        directories: Directories,
+        save_delay: Duration,
+        warn: fn(String),
+    ) -> Self {
         let refusing = Arc::new(Loading::default());
         let shelf = Self {
-            directories,
             save_delay,
-            warn,
             personal: Mutex::default(),
             shared: Arc::new(Shared {
+                directories,
+                warn,
+                fetch_interval,
                 served: RwLock::new(Served {
                     settings: FrontendSettings::default(),
                     dictionaries: Arc::clone(&refusing),
@@ -116,6 +237,7 @@ impl Shelf {
                 }),
                 queue: Mutex::default(),
                 settled: Condvar::new(),
+                fetching: Mutex::default(),
             }),
         };
         if let Err(reason) = shelf.reload() {
@@ -136,14 +258,16 @@ impl Shelf {
         served.settings.clone()
     }
 
-    /// Take the reason why a dictionary was left out, one for each. They are known once a lookup has been answered.
+    /// Take the reason why a dictionary was left out or not fetched, one for each. They are known once a lookup has
+    /// been answered.
     pub fn take_unread(&self) -> Option<String> {
         let served = self.shared.served.read().unwrap_or_else(PoisonError::into_inner);
-        served.unread.lock().unwrap_or_else(PoisonError::into_inner).pop()
+        let unread = served.unread.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        unread.or_else(|| self.shared.fetching().failures.pop())
     }
 
     pub fn settle(&self) {
-        let queue = self.shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let queue = self.shared.queue();
         drop(
             self.shared
                 .settled
@@ -153,17 +277,18 @@ impl Shelf {
     }
 
     pub fn reload(&self) -> Result<(), String> {
+        let shared = &self.shared;
         let mut personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
-        let (settings, frontend) = Settings::load(&self.directories.config).map_err(|error| {
+        let (settings, frontend) = Settings::load(&shared.directories.config).map_err(|error| {
             let reason = error.to_string();
-            (self.warn)(reason.clone());
+            (shared.warn)(reason.clone());
             reason
         })?;
-        let path = settings.personal_path(&self.directories);
+        let path = settings.personal_path(&shared.directories);
         let key = personal_key(&path);
         let opened = match personal.get(&key) {
             Some(learner) => Ok(Arc::clone(learner)),
-            None => learning::open_personal(&path, self.save_delay, self.warn)
+            None => learning::open_personal(&path, self.save_delay, shared.warn)
                 .map(|learner| Arc::clone(personal.entry(key).or_insert(Arc::new(learner)))),
         };
         let mut learner: Arc<dyn Dictionary + Send + Sync> = match opened {
@@ -176,25 +301,22 @@ impl Shelf {
         if !settings.behavior.learning {
             learner = Arc::new(ReadOnly(learner));
         }
-        let job = Job { settings, learner };
-        let mut queue = self.shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        if queue.loading {
-            queue.next = Some(job);
-        } else {
-            let shared = Arc::clone(&self.shared);
-            let directory = self.directories.config.clone();
-            let warn = self.warn;
-            thread::Builder::new()
-                .spawn(move || shared.load(job, &directory, warn))
-                .map_err(|error| format!("the dictionaries cannot be loaded: {error}"))?;
-            queue.loading = true;
+        let fetched = settings.urls().next().is_some();
+        let settings = Arc::new(settings);
+        shared.enqueue(Job { settings, learner })?;
+        shared.served.write().unwrap_or_else(PoisonError::into_inner).settings = frontend;
+        if fetched {
+            shared.start_fetching(false);
         }
-        drop(queue);
-        self.shared
-            .served
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .settings = frontend;
+        Ok(())
+    }
+
+    pub fn update(&self) -> Result<(), String> {
+        let latest = self.shared.queue().latest.clone();
+        if !latest.is_some_and(|job| job.settings.urls().next().is_some()) {
+            return Err("no dictionary has a `url`".to_owned());
+        }
+        self.shared.start_fetching(true);
         Ok(())
     }
 
@@ -203,7 +325,7 @@ impl Shelf {
         let personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
         for (path, learner) in &*personal {
             if let Err(error) = learner.save() {
-                (self.warn)(format!("{}: {error}", path.display()));
+                (self.shared.warn)(format!("{}: {error}", path.display()));
             }
         }
     }
@@ -548,6 +670,120 @@ mod tests {
         shelf.settle();
         assert_eq!(texts(&shelf, "てすと"), ["テスト"]);
         assert_eq!(texts(&shelf, "ほげ"), [""; 0]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn open_fetching_every(interval: Duration, directory: &Path, warn: fn(String)) -> Shelf {
+        let directories = Directories {
+            config: directory.join("config"),
+            data: directory.join("data"),
+            cache: directory.join("cache"),
+        };
+        Shelf::open_fetching_every(interval, directories, LONG, warn)
+    }
+
+    fn fetched(shelf: &Shelf) {
+        let started = Instant::now();
+        while shelf.shared.fetching().running {
+            assert!(started.elapsed() < Duration::from_secs(10), "the fetch did not end");
+            thread::sleep(Duration::from_millis(5));
+        }
+        shelf.settle();
+    }
+
+    #[test]
+    fn a_dictionary_with_a_url_is_fetched_once_and_again_only_when_asked() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use fetch::testing::{Answer, site};
+
+        static REVISED: AtomicBool = AtomicBool::new(false);
+        let directory = scratch("fetched");
+        let site = site(|_| {
+            Answer::ok(if REVISED.load(Ordering::SeqCst) {
+                "かんじ /幹事/\n"
+            } else {
+                "かんじ /感じ/\n"
+            })
+        });
+        fs::write(directory.join("config").join("base.dic"), "かんじ /漢字/\n").unwrap();
+        configure(
+            &directory,
+            &format!(
+                "[[dictionaries]]\npath = \"base.dic\"\n[[dictionaries]]\nurl = \"{}/remote.dic\"\n",
+                site.origin
+            ),
+        );
+        let shelf = open_fetching_every(Duration::ZERO, &directory, |warning| panic!("{warning}"));
+        fetched(&shelf);
+        assert_eq!(texts(&shelf, "かんじ"), ["感じ", "漢字"]);
+        assert_eq!(site.count(), 1);
+
+        REVISED.store(true, Ordering::SeqCst);
+        shelf.reload().unwrap();
+        fetched(&shelf);
+        assert_eq!(texts(&shelf, "かんじ"), ["感じ", "漢字"]);
+        assert_eq!(site.count(), 1);
+
+        shelf.update().unwrap();
+        fetched(&shelf);
+        assert_eq!(texts(&shelf, "かんじ"), ["幹事", "漢字"]);
+        assert_eq!(site.count(), 2);
+        shelf.update().unwrap();
+        fetched(&shelf);
+        assert_eq!(site.count(), 3);
+        assert_eq!(shelf.take_unread(), None);
+        drop(shelf);
+
+        let again = open_fetching_every(Duration::ZERO, &directory, |warning| panic!("{warning}"));
+        fetched(&again);
+        assert_eq!(texts(&again, "かんじ"), ["幹事", "漢字"]);
+        assert_eq!(site.count(), 3);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_dictionary_that_cannot_be_fetched_is_told_and_not_asked_for_again_too_soon() {
+        use fetch::testing::{Answer, site};
+
+        let directory = scratch("unfetched");
+        let site = site(|_| Answer {
+            status: "404 Not Found",
+            headers: "",
+            body: Vec::new(),
+        });
+        let url = format!("{}/absent.dic", site.origin);
+        fs::write(directory.join("config").join("base.dic"), "かんじ /漢字/\n").unwrap();
+        configure(
+            &directory,
+            &format!("[[dictionaries]]\npath = \"base.dic\"\n[[dictionaries]]\nurl = \"{url}\"\n"),
+        );
+        let shelf = open_fetching_every(LONG, &directory, |_| {});
+        fetched(&shelf);
+        assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+        let reason = shelf.take_unread().unwrap();
+        assert!(
+            reason.starts_with(&format!("{url}: ")) && reason.contains("404"),
+            "{reason}"
+        );
+        assert_eq!(shelf.take_unread(), None);
+
+        for _ in 0..3 {
+            shelf.reload().unwrap();
+            shelf.update().unwrap();
+            fetched(&shelf);
+            assert_eq!(shelf.take_unread().as_deref(), Some(reason.as_str()));
+        }
+        assert_eq!(site.count(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_shelf_without_a_url_has_nothing_to_update() {
+        let directory = scratch("nothing-to-update");
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        assert_eq!(shelf.update(), Err("no dictionary has a `url`".to_owned()));
+        assert!(!shelf.shared.fetching().running);
         fs::remove_dir_all(directory).unwrap();
     }
 }

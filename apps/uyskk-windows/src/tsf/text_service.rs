@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use uyskk_core::{Choice, Config, Engine, InputMode, ProcessResult};
+use uyskk_core::{Choice, Config, DictionaryError, Engine, InputMode, ProcessResult};
 use uyskk_protocol::FrontendSettings;
 use windows::{
     Win32::{
@@ -184,10 +184,18 @@ impl TextService_Impl {
         if let Ok(mut engine) = state.engine.try_borrow_mut() {
             self.adopt_settings(&mut engine);
         }
-        let text = match reloaded {
-            Ok(()) => notice::RELOADED.to_owned(),
+        self.notify(reloaded, notice::RELOADED);
+    }
+
+    pub fn update_dictionaries(&self) {
+        self.notify(self.state.get().dictionary.update(), notice::UPDATING);
+    }
+
+    fn notify(&self, outcome: std::result::Result<(), DictionaryError>, done: &str) {
+        let text = match outcome {
+            Ok(()) => done.to_owned(),
             Err(error) => {
-                log(&format!("reloading failed: {error}"));
+                log(&format!("a request to the server failed: {error}"));
                 ensure_server_running();
                 notice::text(&error.to_string())
             }

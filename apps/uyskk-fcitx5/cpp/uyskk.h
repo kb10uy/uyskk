@@ -57,6 +57,7 @@ UyskkText uyskk_session_preedit(const UyskkSession *session);
 size_t uyskk_session_cursor(const UyskkSession *session);
 // Reads the configuration again for all sessions. The outcome is the notice of this one.
 void uyskk_session_reload(UyskkSession *session);
+void uyskk_session_update(UyskkSession *session);
 // An error or an outcome to show for a while. The next key that the engine knows dismisses it.
 UyskkText uyskk_session_notice(const UyskkSession *session);
 void uyskk_session_dismiss_notice(UyskkSession *session);

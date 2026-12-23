@@ -26,6 +26,7 @@ const MAX_TEXT_WIDTH: f32 = 420.0;
 const DURATION_MILLISECONDS: u32 = 5000;
 
 pub const RELOADED: &str = "uySKK: 設定を再読み込みしました";
+pub const UPDATING: &str = "uySKK: 辞書の更新を始めました";
 
 pub fn text(error: &str) -> String {
     format!("uySKK: {}", error.lines().next().unwrap_or_default().trim_end())

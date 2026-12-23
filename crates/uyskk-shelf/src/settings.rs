@@ -11,7 +11,10 @@ use uyskk_dictionary::{DictionaryStack, Katakana, SkkDictionary};
 use uyskk_lua::LuaCode;
 use uyskk_protocol::FrontendSettings;
 
-use crate::rule::{self, Rule};
+use crate::{
+    fetch,
+    rule::{self, Rule},
+};
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -149,11 +152,25 @@ pub struct PersonalFile {
     pub path: PathBuf,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct DictionaryFile {
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
+    pub url: Option<String>,
     pub encoding: Option<String>,
     pub lua: Option<PathBuf>,
+}
+
+impl DictionaryFile {
+    fn check(&self) -> Result<(), String> {
+        match (&self.path, &self.url) {
+            (Some(_), None) => Ok(()),
+            (None, Some(url)) if !fetch::is_allowed(url) => Err(format!("{url}: only an `https` URL is fetched")),
+            (None, Some(url)) if self.lua.is_some() => Err(format!("{url}: a dictionary with `url` cannot have `lua`")),
+            (None, Some(_)) => Ok(()),
+            _ => Err("a dictionary needs either `path` or `url`".to_owned()),
+        }
+    }
 }
 
 pub struct Directories {
@@ -177,11 +194,14 @@ impl Settings {
     pub fn load(directory: &Path) -> io::Result<(Self, FrontendSettings)> {
         let path = directory.join("config.toml");
         let named = |kind: ErrorKind, reason: String| io::Error::new(kind, format!("{}: {reason}", path.display()));
-        let settings = match fs::read_to_string(&path) {
+        let settings: Self = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|error| named(ErrorKind::InvalidData, error.to_string()))?,
             Err(error) if error.kind() == ErrorKind::NotFound => Self::default(),
             Err(error) => return Err(named(error.kind(), error.to_string())),
         };
+        for file in &settings.dictionaries {
+            file.check().map_err(|reason| named(ErrorKind::InvalidData, reason))?;
+        }
         let frontend = settings.frontend(directory)?;
         Ok((settings, frontend))
     }
@@ -239,16 +259,31 @@ impl Settings {
     }
 
     /// Open what can be read, and say why the rest cannot.
-    pub fn open_dictionaries(&self, directory: &Path, warn: fn(String)) -> (DictionaryStack, Vec<String>) {
+    pub fn urls(&self) -> impl Iterator<Item = &str> {
+        self.dictionaries.iter().filter_map(|file| file.url.as_deref())
+    }
+
+    pub fn open_dictionaries(&self, directories: &Directories, warn: fn(String)) -> (DictionaryStack, Vec<String>) {
+        let directory = &directories.config;
         let mut stack = DictionaryStack::default();
         let mut unread = Vec::new();
         if self.behavior.katakana_candidate {
             stack.push(Katakana);
         }
         for file in &self.dictionaries {
-            let path = directory.join(&file.path);
+            let (path, name) = match &file.url {
+                Some(url) => (fetch::cache_path(&directories.cache, url), url.clone()),
+                None => {
+                    let path = directory.join(file.path.as_deref().unwrap_or(Path::new("")));
+                    let name = path.display().to_string();
+                    (path, name)
+                }
+            };
+            if file.url.is_some() && !path.exists() {
+                continue;
+            }
             let loaded = SkkDictionary::load(&path, file.encoding.as_deref(), |line, reason| {
-                warn(format!("{}:{line}: {reason}", path.display()));
+                warn(format!("{name}:{line}: {reason}"));
             });
             match loaded {
                 Ok(mut dictionary) => {
@@ -263,7 +298,7 @@ impl Settings {
                     stack.push(dictionary);
                 }
                 Err(error) => {
-                    let reason = format!("{}: {error}", path.display());
+                    let reason = format!("{name}: {error}");
                     warn(reason.clone());
                     unread.push(reason);
                 }
@@ -285,6 +320,14 @@ mod tests {
         let directory = env::temp_dir().join(format!("uyskk-settings-test-{}-{name}", process::id()));
         fs::create_dir_all(directory.join("rules")).unwrap();
         directory
+    }
+
+    fn around(directory: &Path) -> Directories {
+        Directories {
+            config: directory.to_owned(),
+            data: directory.join("data"),
+            cache: directory.join("cache"),
+        }
     }
 
     fn texts(stack: &DictionaryStack, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
@@ -316,6 +359,9 @@ mod tests {
             "[[dictionaries]]\n",
             "path = \"personal.utf8\"\n",
             "lua = \"personal.lua\"\n",
+            "[[dictionaries]]\n",
+            "url = \"https://example.com/SKK-JISYO.L.gz\"\n",
+            "encoding = \"euc-jp\"\n",
             "[personal_dictionary]\n",
             "path = \"learned.dic\"\n",
         );
@@ -324,14 +370,19 @@ mod tests {
         assert_eq!(frontend, FrontendSettings::default());
         let expected = [
             DictionaryFile {
-                path: "C:/dictionaries/SKK-JISYO.L".into(),
+                path: Some("C:/dictionaries/SKK-JISYO.L".into()),
                 encoding: Some("euc-jp".to_owned()),
-                lua: None,
+                ..DictionaryFile::default()
             },
             DictionaryFile {
-                path: "personal.utf8".into(),
-                encoding: None,
+                path: Some("personal.utf8".into()),
                 lua: Some("personal.lua".into()),
+                ..DictionaryFile::default()
+            },
+            DictionaryFile {
+                url: Some("https://example.com/SKK-JISYO.L.gz".to_owned()),
+                encoding: Some("euc-jp".to_owned()),
+                ..DictionaryFile::default()
             },
         ];
         assert_eq!(settings.dictionaries, expected);
@@ -430,7 +481,8 @@ mod tests {
             let text = format!("[[dictionaries]]\npath = \"base.utf8\"\n[behavior]\n{behavior}");
             fs::write(directory.join("config.toml"), text).unwrap();
             let settings = Settings::load(&directory).unwrap().0;
-            settings.open_dictionaries(&directory, |warning| panic!("{warning}")).0
+            let opened = settings.open_dictionaries(&around(&directory), |warning| panic!("{warning}"));
+            opened.0
         };
         let okuri = Some(Okuri {
             consonant: 'k',
@@ -536,6 +588,65 @@ mod tests {
     }
 
     #[test]
+    fn a_dictionary_has_a_path_or_a_url_that_can_be_fetched() {
+        let directory = scratch("source");
+        let rejected = [
+            ("encoding = \"utf-8\"\n", "a dictionary needs either `path` or `url`"),
+            (
+                "path = \"base.dic\"\nurl = \"https://example.com/base.dic\"\n",
+                "a dictionary needs either `path` or `url`",
+            ),
+            (
+                "url = \"http://example.com/base.dic\"\n",
+                "http://example.com/base.dic: only an `https` URL is fetched",
+            ),
+            ("url = \"base.dic\"\n", "base.dic: only an `https` URL is fetched"),
+            (
+                "url = \"https://example.com/base.dic\"\nlua = \"base.lua\"\n",
+                "https://example.com/base.dic: a dictionary with `url` cannot have `lua`",
+            ),
+        ];
+        for (text, reason) in rejected {
+            fs::write(directory.join("config.toml"), format!("[[dictionaries]]\n{text}")).unwrap();
+            let error = Settings::load(&directory).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "{text}");
+            assert!(
+                error.to_string().ends_with(&format!("config.toml: {reason}")),
+                "{error}"
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_dictionary_with_a_url_is_read_from_the_cache_once_it_is_there() {
+        let directory = scratch("cached");
+        let url = "https://example.com/dict/SKK-JISYO.test.gz";
+        let text = format!("[[dictionaries]]\npath = \"base.utf8\"\n[[dictionaries]]\nurl = \"{url}\"\n");
+        fs::write(directory.join("config.toml"), text).unwrap();
+        fs::write(directory.join("base.utf8"), "かんじ /漢字/\n").unwrap();
+        let settings = Settings::load(&directory).unwrap().0;
+        assert_eq!(settings.urls().collect::<Vec<_>>(), [url]);
+        let directories = around(&directory);
+        let (stack, unread) = settings.open_dictionaries(&directories, |warning| panic!("{warning}"));
+        assert_eq!(texts(&stack, "かんじ", None), ["漢字"]);
+        assert_eq!(unread, [""; 0]);
+
+        let cache = fetch::cache_path(&directories.cache, url);
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::write(cache, "かんじ /感じ/\nbroken\n").unwrap();
+        static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let (stack, unread) =
+            settings.open_dictionaries(&directories, |warning| WARNINGS.lock().unwrap().push(warning));
+        assert_eq!(texts(&stack, "かんじ", None), ["感じ", "漢字"]);
+        assert_eq!(unread, [""; 0]);
+        let warnings = WARNINGS.lock().unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with(&format!("{url}:2: ")), "{warnings:?}");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn later_files_take_priority_and_unreadable_ones_are_skipped() {
         let directory = scratch("open");
         fs::write(directory.join("base.utf8"), "かんじ /漢字/幹事/\nbroken\n").unwrap();
@@ -547,9 +658,9 @@ mod tests {
         .unwrap();
         fs::write(directory.join("broken.lua"), "return {").unwrap();
         let file = |path: PathBuf, lua: Option<&str>| DictionaryFile {
-            path,
-            encoding: None,
+            path: Some(path),
             lua: lua.map(PathBuf::from),
+            ..DictionaryFile::default()
         };
         let settings = Settings {
             dictionaries: vec![
@@ -561,7 +672,7 @@ mod tests {
         };
         static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let stack = settings
-            .open_dictionaries(&directory, |warning| WARNINGS.lock().unwrap().push(warning))
+            .open_dictionaries(&around(&directory), |warning| WARNINGS.lock().unwrap().push(warning))
             .0;
         assert_eq!(texts(&stack, "かんじ", None), ["感じ", "監事", "漢字", "幹事"]);
         let warnings = WARNINGS.lock().unwrap();

@@ -146,6 +146,14 @@ impl Session {
         };
     }
 
+    pub fn update(&mut self) {
+        self.committed.clear();
+        self.notice = match self.shared.shelf.update() {
+            Ok(()) => notice("辞書の更新を始めました"),
+            Err(reason) => notice(&reason),
+        };
+    }
+
     pub fn mode(&self) -> InputMode {
         self.engine.mode()
     }

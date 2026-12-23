@@ -352,6 +352,15 @@ pub unsafe extern "C" fn uyskk_session_reload(session: *mut Session) {
 ///
 /// `session` comes from `uyskk_session_new` and has not been freed.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_update(session: *mut Session) {
+    let session = unsafe { &mut *session };
+    guard((), || session.update());
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_notice(session: *const Session) -> Text {
     unsafe { &*session }.notice().into()
 }

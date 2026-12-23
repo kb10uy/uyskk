@@ -87,6 +87,10 @@ impl ServerDictionary {
         self.refresh()
     }
 
+    pub fn update(&self) -> Result<(), DictionaryError> {
+        self.change(Request::Update)
+    }
+
     pub fn take_settings(&self) -> Option<FrontendSettings> {
         self.link().settings.take()
     }
@@ -236,6 +240,7 @@ mod tests {
             Request::Forget { key, text, .. } => respond(&format!("forget {} {text}", key.stem)),
             Request::Settings => Response::Settings(settings()),
             Request::Reload => respond("reload"),
+            Request::Update => respond("update"),
             Request::Complete { prefix } => respond(&format!("complete {prefix}")),
         };
         write_frame(stream, &response.encode(VERSION))
