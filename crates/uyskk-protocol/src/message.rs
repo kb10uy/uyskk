@@ -8,7 +8,7 @@ use uyskk_core::{Candidate, CandidateList, Config, Function, KeyEvent, Keymap, L
 
 pub const VERSION: u32 = 7;
 
-const MAX_FRAME: usize = 1 << 20;
+pub const MAX_FRAME: usize = 1 << 20;
 const HELLO: u8 = 1;
 const LOOKUP: u8 = 2;
 const LEARN: u8 = 3;

@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 
 use uyskk_core::{Candidate, Dictionary};
-use uyskk_protocol::{FrontendSettings, Request, Response, VERSION, read_frame, write_frame};
+use uyskk_protocol::{FrontendSettings, MAX_FRAME, Request, Response, VERSION, read_frame, write_frame};
 use uyskk_shelf::Shelf;
 
 pub trait Service {
@@ -43,12 +43,17 @@ pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Servi
             Request::Forget { key, text, source } => done(dictionary.forget(&key.key(), &chosen(text, source))),
             Request::Settings => Response::Settings(service.settings()),
             Request::Reload => done(service.reload()),
+            Request::Complete { prefix } if prefix.is_empty() => Response::Readings(Vec::new()),
             Request::Complete { prefix } => match dictionary.complete(&prefix) {
                 Ok(readings) => Response::Readings(readings),
                 Err(error) => Response::Error(error.to_string()),
             },
         };
-        write_frame(&mut writer, &response.encode(spoken))?;
+        let mut body = response.encode(spoken);
+        if body.len() > MAX_FRAME {
+            body = Response::Error("the answer is too long".to_owned()).encode(spoken);
+        }
+        write_frame(&mut writer, &body)?;
     }
 }
 
@@ -226,12 +231,11 @@ mod tests {
         let complete = |prefix: &str| Request::Complete {
             prefix: prefix.to_owned(),
         };
-        let (responses, _) = answers(&[complete("かん"), complete("に")], &dictionary);
+        let (responses, _) = answers(&[complete("かん"), complete("に"), complete("")], &dictionary);
         let readings = vec!["かんじ".to_owned(), "かんたん".to_owned()];
-        assert_eq!(
-            responses,
-            [Response::Readings(readings), Response::Readings(Vec::new())]
-        );
+        let none = Response::Readings(Vec::new());
+        assert_eq!(responses, [Response::Readings(readings), none.clone(), none]);
+        assert_eq!(dictionary.complete("").unwrap().len(), 2);
         let (responses, _) = answers(&[complete("かん")], &Failing);
         assert_eq!(responses, [Response::Error("out of order".to_owned())]);
     }
@@ -242,6 +246,19 @@ mod tests {
         let (responses, _) = answers(&requests, &Failing);
         let failure = Response::Error("out of order".to_owned());
         assert_eq!(responses, [failure.clone(), failure]);
+    }
+
+    #[test]
+    fn an_answer_that_does_not_fit_in_a_frame_is_an_error_and_the_next_one_is_answered() {
+        let mut dictionary = MemoryDictionary::new();
+        dictionary.insert("ながい", &["長".repeat(MAX_FRAME / 3).as_str()]);
+        dictionary.insert("かんじ", &["漢字"]);
+        let (responses, _) = answers(&[lookup("ながい", None), lookup("かんじ", None)], &dictionary);
+        let expected = [
+            Response::Error("the answer is too long".to_owned()),
+            Response::Candidates(vec![Candidate::new("漢字")]),
+        ];
+        assert_eq!(responses, expected);
     }
 
     #[test]

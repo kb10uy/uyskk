@@ -67,6 +67,7 @@ Learning and registration write to one personal dictionary, which has the highes
 - Registering a word is learning a candidate that no dictionary has.
 - Completion offers the readings without okurigana that the personal dictionary holds, in code point order. The file does not keep the order in which readings were used, so the most recent reading does not come first as it does in DDSKK.
 - Deleting a candidate takes it out of the personal dictionary only. Hiding a word that another dictionary offers, as DDSKK does with `skk-ignore-dic-word`, is left for later.
+- A reading, an okurigana, and a text of more than 4 KiB together are not learned. The server answers requests from sandboxed applications, and without a limit one request could put a megabyte in the file.
 - Learning stores only the text of a candidate. Its annotation keeps coming from the other dictionaries when a lookup merges them, so it cannot go stale here.
 - The file is a UTF-8 SKK dictionary with the usual headers for entries with and without okurigana, so other SKK implementations can read it. A candidate that contains `/` or `;`, or that would read back as a Lisp or `(lua …)` call, is written as a `concat` string, so a registered word stays text.
 
@@ -156,14 +157,15 @@ The transport is a named pipe, `\\.\pipe\uyskk-` followed by the SID of the user
 - A low integrity process of the same user that is not in an AppContainer can still create an instance of the pipe, because the label that lets it write also lets it use the access of the user.
 - Development builds use a different pipe name, so they do not talk to an installed server.
 
-Messages are frames of a four-byte length and a body. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
+Messages are frames of a four-byte length and a body of 1 MiB at most. The body is a one-byte kind followed by integers and length-prefixed UTF-8 strings, encoded by hand without a serialization library. Text with separators is not used because a candidate can contain any character.
 
 - A connection starts with the client sending its protocol version. The server answers with the highest version both support, and the client gives up unless that is its own. An application keeps the DLL it loaded until it restarts, so a new server keeps serving the DLLs of earlier versions.
 - A lookup carries the stem, the okurigana consonant, and the okurigana typed. The answer is the candidates with their annotations and sources, or an error message.
 - A learning request carries the same key and the text and source of a candidate. The answer says that it is done, or is an error message. Registration is a learning request. It has the same one second as a lookup.
 - A request to forget a candidate has the same shape and the same answer.
 - Sources were added in version 7. The server reads requests of a client of an earlier version without them and leaves them out of its answers.
-- A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup.
+- A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup. An empty reading is completed by none, as in the engine, so that the request does not list the whole personal dictionary.
+- An answer that would not fit in a frame is replaced by an error message, and the connection stays.
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
 - A frontend older than the server may not know a function or a key that the server accepted, or may refuse a key that two functions share. It logs that and keeps the configuration it has, the candidate list included.

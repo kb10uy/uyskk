@@ -10,6 +10,8 @@ use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 
 use crate::{SkkDictionary, decode};
 
+const MAX_ENTRY: usize = 4096;
+
 #[derive(Default)]
 struct State {
     dictionary: SkkDictionary,
@@ -108,6 +110,10 @@ impl Dictionary for PersonalDictionary {
         {
             return Err(DictionaryError::new("entry cannot be saved in an SKK dictionary"));
         }
+        let kana = key.okuri.map_or(0, |okuri| okuri.kana.len());
+        if key.stem.len() + kana + candidate.text.len() > MAX_ENTRY {
+            return Err(DictionaryError::new("entry is too long to learn"));
+        }
         let mut state = self.state();
         state.dictionary.promote(key, &candidate.text);
         state.changed = true;
@@ -155,6 +161,21 @@ mod tests {
             assert!(texts(&dictionary, stem).is_empty());
         }
         assert!(!dictionary.save().unwrap());
+    }
+
+    #[test]
+    fn refuses_an_entry_that_is_too_long() {
+        let dictionary = PersonalDictionary::default();
+        let fits = "字".repeat((MAX_ENTRY - "かんじ".len()) / 3);
+        dictionary.learn(&key("かんじ"), &Candidate::new(&fits)).unwrap();
+        for (stem, text) in [
+            ("かんじ", format!("{fits}字")),
+            (&*format!("{fits}かんじ"), "字".to_owned()),
+        ] {
+            let error = dictionary.learn(&key(stem), &Candidate::new(text)).unwrap_err();
+            assert_eq!(error.to_string(), "entry is too long to learn");
+        }
+        assert_eq!(texts(&dictionary, "かんじ"), [fits]);
     }
 
     #[test]
