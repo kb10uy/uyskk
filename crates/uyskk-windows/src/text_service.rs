@@ -55,51 +55,17 @@ use crate::{
     ui_element::CandidateListElement,
 };
 
-struct Activation {
-    thread_manager: ITfThreadMgr,
-    client_id: u32,
-    input_attribute: u32,
-    _focus: Subscription,
-    _thread: Subscription,
-    keystrokes: Option<ITfKeystrokeMgr>,
-    open: Compartment,
-    conversion: Compartment,
-    indicator: Option<ComObject<Indicator>>,
-}
+mod activation;
+mod candidate_ui;
+mod composition;
+mod edit_session;
 
-impl Drop for Activation {
-    fn drop(&mut self) {
-        if let Some(indicator) = &self.indicator {
-            indicator.detach();
-            let item: ITfLangBarItemButton = indicator.to_interface();
-            if let Ok(items) = self.thread_manager.cast::<ITfLangBarItemMgr>() {
-                let _ = unsafe { items.RemoveItem(&item) };
-            }
-        }
-        if let Some(keys) = &self.keystrokes
-            && let Err(error) = unsafe { keys.UnadviseKeyEventSink(self.client_id) }
-        {
-            log(&format!("removing the key sink failed: {error}"));
-        }
-    }
-}
-
-struct LayoutWatch {
-    context: ITfContext,
-    _watch: Subscription,
-}
-
-struct Listing {
-    element: ComObject<CandidateListElement>,
-    manager: ITfUIElementMgr,
-    id: u32,
-}
-
-#[derive(Default)]
-struct Input {
-    context: Option<ITfContext>,
-    composition: RefCell<Option<ITfComposition>>,
-}
+use activation::Activation;
+use candidate_ui::{LayoutWatch, Listing};
+use composition::Input;
+use edit_session::Edit;
+#[cfg(test)]
+use edit_session::Session;
 
 struct State {
     activation: RefCell<Option<Activation>>,
@@ -115,22 +81,6 @@ struct State {
     factories: OnceCell<Rc<Factories>>,
     chip: RefCell<Option<ModeChip>>,
     notice: RefCell<Option<Notice>>,
-}
-
-enum Edit {
-    Update {
-        committed: Vec<u16>,
-        preedit: Vec<u16>,
-        page: Option<Page>,
-        notice: Option<String>,
-    },
-    Clear,
-    Reposition,
-    Present,
-    Inspect {
-        chip: bool,
-    },
-    Notify(String),
 }
 
 #[implement(
@@ -286,30 +236,6 @@ impl TextService_Impl {
             || key::from_message(wparam, lparam).is_some_and(|key| engine.would_consume(&key))
     }
 
-    fn follow_context(&self, context: Option<&ITfContext>) {
-        let state = self.state.get();
-        let old = state.input.borrow().clone();
-        match (old.context.as_ref(), context) {
-            (Some(left), Some(right)) if same(left, right) => return,
-            (None, None) => return,
-            _ => {}
-        }
-        state.allowed_context.borrow_mut().take();
-        state.engine.borrow_mut().reset();
-        self.hide_candidates();
-        self.hide_notice();
-        *state.input.borrow_mut() = Rc::new(Input {
-            context: context.cloned(),
-            ..Input::default()
-        });
-        if let Some(owner) = &old.context
-            && old.composition.borrow().is_some()
-            && let Err(error) = self.request_for(owner, Edit::Clear, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, old.clone())
-        {
-            log(&format!("ending the previous composition failed: {error}"));
-        }
-    }
-
     fn takes_keys(&self, context: Option<&ITfContext>) -> bool {
         if let Some(context) = context
             && self.state.get().input.borrow().composition.borrow().is_none()
@@ -384,13 +310,6 @@ impl TextService_Impl {
         }
     }
 
-    fn add_indicator(&self, thread_manager: &ITfThreadMgr) -> Result<ComObject<Indicator>> {
-        let indicator = ComObject::new(Indicator::new(self.to_object(), self.factories()?));
-        let item: ITfLangBarItemButton = indicator.to_interface();
-        unsafe { thread_manager.cast::<ITfLangBarItemMgr>()?.AddItem(&item) }?;
-        Ok(indicator)
-    }
-
     fn publish_mode(&self) -> Result<()> {
         let state = self.state.get();
         let (client_id, open, conversion) = self.activation(|activation| {
@@ -415,271 +334,6 @@ impl TextService_Impl {
         self.switch_mode(mode::from_compartments(open.read() != 0, conversion.read()), None);
         Ok(())
     }
-
-    fn request(&self, context: &ITfContext, edit: Edit, access: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
-        self.request_as(context, edit, TF_ES_ASYNCDONTCARE | access)
-    }
-
-    fn request_as(&self, context: &ITfContext, edit: Edit, flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS) -> Result<()> {
-        let input = self.state.get().input.borrow().clone();
-        self.request_for(context, edit, flags, input)
-    }
-
-    fn request_for(
-        &self,
-        context: &ITfContext,
-        edit: Edit,
-        flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS,
-        input: Rc<Input>,
-    ) -> Result<()> {
-        let client_id = self.activation(|activation| activation.client_id)?;
-        let session: ITfEditSession = Session {
-            service: self.to_object(),
-            input: ThreadBound::new(input),
-            context: ThreadBound::new(context.clone()),
-            edit,
-        }
-        .into();
-        unsafe { context.RequestEditSession(client_id, &session, flags) }?.ok()
-    }
-
-    fn update(
-        &self,
-        cookie: u32,
-        context: &ITfContext,
-        input: &Rc<Input>,
-        committed: &[u16],
-        preedit: &[u16],
-        page: Option<&Page>,
-    ) -> Result<()> {
-        let state = self.state.get();
-        let input_attribute = self.activation(|activation| activation.input_attribute)?;
-        let current = Rc::ptr_eq(input, &state.input.borrow());
-        let preedit = if current { preedit } else { &[] };
-        let existing = input.composition.borrow().clone();
-        let composition = match existing {
-            Some(composition) => composition,
-            None if committed.is_empty() && preedit.is_empty() => return Ok(()),
-            None => {
-                let composition = self.start_composition(cookie, context)?;
-                *input.composition.borrow_mut() = Some(composition.clone());
-                composition
-            }
-        };
-        unsafe {
-            let range = composition.GetRange()?;
-            range.SetText(cookie, 0, &[committed, preedit].concat())?;
-            let attribute = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-            attribute.Clear(cookie, &range)?;
-            if !committed.is_empty() {
-                let start = range.Clone()?;
-                let mut shifted = 0;
-                start.ShiftStart(cookie, committed.len() as i32, &mut shifted, ptr::null())?;
-                composition.ShiftStart(cookie, &start)?;
-            }
-            if !preedit.is_empty() {
-                let value = VARIANT::from(input_attribute as i32);
-                attribute.SetValue(cookie, &composition.GetRange()?, &value)?;
-            }
-            range.Collapse(cookie, TF_ANCHOR_END)?;
-            select(context, cookie, range)?;
-            if preedit.is_empty() {
-                input.composition.borrow_mut().take();
-                composition.EndComposition(cookie)?;
-            }
-        }
-        if !current {
-            return Ok(());
-        }
-        match page {
-            Some(page) if !preedit.is_empty() => {
-                if let Err(error) = self.show_candidates(cookie, context, &composition, page) {
-                    log(&format!("showing candidates failed: {error}"));
-                }
-            }
-            _ => self.hide_candidates(),
-        }
-        Ok(())
-    }
-
-    fn start_composition(&self, cookie: u32, context: &ITfContext) -> Result<ITfComposition> {
-        let sink: ITfCompositionSink = self.to_interface();
-        let composition = unsafe {
-            let range = context
-                .cast::<ITfInsertAtSelection>()?
-                .InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
-            context
-                .cast::<ITfContextComposition>()?
-                .StartComposition(cookie, &range, &sink)?
-        };
-        Ok(composition)
-    }
-
-    fn show_candidates(
-        &self,
-        cookie: u32,
-        context: &ITfContext,
-        composition: &ITfComposition,
-        page: &Page,
-    ) -> Result<()> {
-        if self.announce(context, page) {
-            self.draw_candidates(cookie, context, composition, page)
-        } else {
-            self.conceal_candidates();
-            Ok(())
-        }
-    }
-
-    fn announce(&self, context: &ITfContext, page: &Page) -> bool {
-        let state = self.state.get();
-        let current = state
-            .listing
-            .borrow()
-            .as_ref()
-            .map(|listing| (listing.element.clone(), listing.manager.clone(), listing.id));
-        if let Some((element, manager, id)) = current {
-            element.replace(page.clone());
-            if let Err(error) = unsafe { manager.UpdateUIElement(id) } {
-                log(&format!("updating the candidate list element failed: {error}"));
-            }
-            return element.is_shown();
-        }
-        match self.begin_listing(context, page) {
-            Ok(listing) => {
-                let shown = listing.element.is_shown();
-                *state.listing.borrow_mut() = Some(listing);
-                shown
-            }
-            Err(error) => {
-                log(&format!("beginning the candidate list element failed: {error}"));
-                true
-            }
-        }
-    }
-
-    fn begin_listing(&self, context: &ITfContext, page: &Page) -> Result<Listing> {
-        let thread_manager = self.activation(|activation| activation.thread_manager.clone())?;
-        let manager: ITfUIElementMgr = thread_manager.cast()?;
-        let document = unsafe { context.GetDocumentMgr() }?;
-        let element = ComObject::new(CandidateListElement::new(self.to_object(), document, page.clone()));
-        let list: ITfCandidateListUIElement = element.to_interface();
-        let mut shown = BOOL::from(true);
-        let mut id = 0;
-        if let Err(error) = unsafe { manager.BeginUIElement(&list, &mut shown, &mut id) } {
-            element.detach();
-            return Err(error);
-        }
-        element.set_shown(shown.as_bool());
-        Ok(Listing { element, manager, id })
-    }
-
-    pub fn candidates_shown(&self, shown: bool) {
-        if !shown {
-            return self.conceal_candidates();
-        }
-        let owner = self.state.get().input.borrow().context.clone();
-        if let Some(context) = owner
-            && let Err(error) = self.request(&context, Edit::Present, TF_ES_READ)
-        {
-            log(&format!("showing the candidate list again failed: {error}"));
-        }
-    }
-
-    fn present_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
-        let state = self.state.get();
-        let composition = state.input.borrow().composition.borrow().clone();
-        let element = state.listing.borrow().as_ref().map(|listing| listing.element.clone());
-        match (composition, element) {
-            (Some(composition), Some(element)) if element.is_shown() => {
-                self.draw_candidates(cookie, context, &composition, &element.page())
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn draw_candidates(
-        &self,
-        cookie: u32,
-        context: &ITfContext,
-        composition: &ITfComposition,
-        page: &Page,
-    ) -> Result<()> {
-        let state = self.state.get();
-        let anchor = text_anchor(cookie, context, composition);
-        self.hide_chip();
-        if state.candidates.borrow().is_none() {
-            let window = CandidateWindow::new(self.factories()?)?;
-            *state.candidates.borrow_mut() = Some(window);
-        }
-        if let Some(window) = state.candidates.borrow().as_ref() {
-            window.show(page.clone(), anchor)?;
-        }
-        self.watch_layout(context)
-    }
-
-    fn watch_layout(&self, context: &ITfContext) -> Result<()> {
-        let state = self.state.get();
-        let watched = state.layout_watch.borrow().as_ref().map(|watch| watch.context.clone());
-        if watched.as_ref() == Some(context) {
-            return Ok(());
-        }
-        self.unwatch_layout();
-        let sink: IUnknown = self.to_interface();
-        let watch = Subscription::new(&context.cast()?, &ITfTextLayoutSink::IID, &sink)?;
-        *state.layout_watch.borrow_mut() = Some(LayoutWatch {
-            context: context.clone(),
-            _watch: watch,
-        });
-        Ok(())
-    }
-
-    fn unwatch_layout(&self) {
-        let watch = self.state.get().layout_watch.borrow_mut().take();
-        drop(watch);
-    }
-
-    fn conceal_candidates(&self) {
-        if let Some(window) = self.state.get().candidates.borrow().as_ref() {
-            window.hide();
-        }
-        self.unwatch_layout();
-    }
-
-    fn hide_candidates(&self) {
-        self.conceal_candidates();
-        let listing = self.state.get().listing.borrow_mut().take();
-        if let Some(listing) = listing {
-            listing.element.detach();
-            if let Err(error) = unsafe { listing.manager.EndUIElement(listing.id) } {
-                log(&format!("ending the candidate list element failed: {error}"));
-            }
-        }
-    }
-
-    fn reposition_candidates(&self, cookie: u32, context: &ITfContext) -> Result<()> {
-        let state = self.state.get();
-        let Some(composition) = state.input.borrow().composition.borrow().clone() else {
-            return Ok(());
-        };
-        let anchor = text_anchor(cookie, context, &composition);
-        match (state.candidates.borrow().as_ref(), anchor) {
-            (Some(window), Some(anchor)) => window.reposition(anchor),
-            _ => Ok(()),
-        }
-    }
-}
-
-fn select(context: &ITfContext, cookie: u32, range: ITfRange) -> Result<()> {
-    let mut selection = TF_SELECTION {
-        range: ManuallyDrop::new(Some(range)),
-        style: TF_SELECTIONSTYLE {
-            ase: TF_AE_NONE,
-            fInterimChar: false.into(),
-        },
-    };
-    let result = unsafe { context.SetSelection(cookie, slice::from_ref(&selection)) };
-    unsafe { ManuallyDrop::drop(&mut selection.range) };
-    result
 }
 
 fn same<T: Interface>(left: &T, right: &T) -> bool {
@@ -714,75 +368,6 @@ fn anchor(cookie: u32, context: &ITfContext, range: Option<ITfRange>) -> Option<
 
 fn caret_anchor(cookie: u32, context: &ITfContext) -> Option<RECT> {
     anchor(cookie, context, selection(cookie, context))
-}
-
-fn text_anchor(cookie: u32, context: &ITfContext, composition: &ITfComposition) -> Option<RECT> {
-    anchor(cookie, context, unsafe { composition.GetRange() }.ok())
-}
-
-impl ITfTextInputProcessor_Impl for TextService_Impl {
-    fn Activate(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32) -> Result<()> {
-        guard(|| {
-            server::ensure_running();
-            self.shows_chip_on_focus();
-            let thread_manager = thread_manager.ok()?.clone();
-            let keystrokes: ITfKeystrokeMgr = thread_manager.cast()?;
-            let key_sink: ITfKeyEventSink = self.to_interface();
-            let sink: IUnknown = self.to_interface();
-            let (input_attribute, focus_cookie, thread_cookie) = unsafe {
-                let categories: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
-                let input_attribute = categories.RegisterGUID(&display_attribute::INPUT)?;
-                let source: ITfSource = thread_manager.cast()?;
-                (
-                    input_attribute,
-                    Subscription::new(&source, &ITfThreadFocusSink::IID, &sink)?,
-                    Subscription::new(&source, &ITfThreadMgrEventSink::IID, &sink)?,
-                )
-            };
-            let compartments: ITfCompartmentMgr = thread_manager.cast()?;
-            let open = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &sink)?;
-            let conversion = Compartment::watch(&compartments, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &sink)?;
-            unsafe { keystrokes.AdviseKeyEventSink(client_id, &key_sink, true) }?;
-            let indicator = self
-                .add_indicator(&thread_manager)
-                .inspect_err(|error| log(&format!("adding the tray indicator failed: {error}")))
-                .ok();
-            *self.state.get().activation.borrow_mut() = Some(Activation {
-                thread_manager,
-                client_id,
-                input_attribute,
-                _focus: focus_cookie,
-                _thread: thread_cookie,
-                keystrokes: Some(keystrokes),
-                open,
-                conversion,
-                indicator,
-            });
-            self.adopt_compartments()
-        })
-    }
-
-    fn Deactivate(&self) -> Result<()> {
-        guard(|| {
-            let state = self.state.get();
-            self.hide_candidates();
-            state.candidates.borrow_mut().take();
-            state.chip.borrow_mut().take();
-            state.notice.borrow_mut().take();
-            state.allowed_context.borrow_mut().take();
-            state.engine.borrow_mut().reset();
-            state.input.replace(Rc::default());
-            let activation = state.activation.borrow_mut().take();
-            drop(activation);
-            Ok(())
-        })
-    }
-}
-
-impl ITfTextInputProcessorEx_Impl for TextService_Impl {
-    fn ActivateEx(&self, thread_manager: Ref<ITfThreadMgr>, client_id: u32, _flags: u32) -> Result<()> {
-        self.Activate(thread_manager, client_id)
-    }
 }
 
 impl ITfKeyEventSink_Impl for TextService_Impl {
@@ -871,45 +456,6 @@ impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
     }
 }
 
-impl ITfCompositionSink_Impl for TextService_Impl {
-    fn OnCompositionTerminated(&self, cookie: u32, composition: Ref<ITfComposition>) -> Result<()> {
-        guard(|| {
-            let state = self.state.get();
-            let input = state.input.borrow().clone();
-            let ended = composition.ok()?;
-            if !input
-                .composition
-                .borrow()
-                .as_ref()
-                .is_some_and(|active| same(active, ended))
-            {
-                return Ok(());
-            }
-            input.composition.borrow_mut().take();
-            state.input.replace(Rc::new(Input {
-                context: input.context.clone(),
-                ..Input::default()
-            }));
-            self.hide_candidates();
-            state.engine.borrow_mut().reset();
-            unsafe { ended.GetRange()?.SetText(cookie, 0, &[]) }
-        })
-    }
-}
-
-impl ITfTextLayoutSink_Impl for TextService_Impl {
-    fn OnLayoutChange(&self, context: Ref<ITfContext>, _code: TfLayoutCode, _view: Ref<ITfContextView>) -> Result<()> {
-        guard(|| {
-            let context = context.ok()?;
-            let input = self.state.get().input.borrow().clone();
-            if input.context.as_ref().is_some_and(|owner| same(owner, context)) {
-                self.request(context, Edit::Reposition, TF_ES_READ)?;
-            }
-            Ok(())
-        })
-    }
-}
-
 impl ITfCompartmentEventSink_Impl for TextService_Impl {
     fn OnChange(&self, _id: *const GUID) -> Result<()> {
         guard(|| {
@@ -969,52 +515,6 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnPopContext(&self, _context: Ref<ITfContext>) -> Result<()> {
         Ok(())
-    }
-}
-
-#[implement(ITfEditSession, Agile = false)]
-struct Session {
-    service: ComObject<TextService>,
-    input: ThreadBound<Rc<Input>>,
-    context: ThreadBound<ITfContext>,
-    edit: Edit,
-}
-
-impl ITfEditSession_Impl for Session_Impl {
-    fn DoEditSession(&self, cookie: u32) -> Result<()> {
-        guard(|| {
-            let context = self.context.get();
-            let input = self.input.get();
-            let current = Rc::ptr_eq(input, &self.service.state.get().input.borrow());
-            if !current && !matches!(self.edit, Edit::Update { .. } | Edit::Clear) {
-                return Ok(());
-            }
-            let result = match &self.edit {
-                Edit::Update {
-                    committed,
-                    preedit,
-                    page,
-                    notice,
-                } => {
-                    let updated = self
-                        .service
-                        .update(cookie, context, input, committed, preedit, page.as_ref());
-                    if current
-                        && let Some(notice) = notice
-                        && let Err(error) = self.service.show_notice(cookie, context, notice)
-                    {
-                        log(&format!("showing a notice failed: {error}"));
-                    }
-                    updated
-                }
-                Edit::Clear => self.service.update(cookie, context, input, &[], &[], None),
-                Edit::Reposition => self.service.reposition_candidates(cookie, context),
-                Edit::Present => self.service.present_candidates(cookie, context),
-                Edit::Inspect { chip } => self.service.inspect(cookie, context, *chip),
-                Edit::Notify(text) => self.service.show_notice(cookie, context, text),
-            };
-            result.inspect_err(|error| log(&format!("edit session failed: {error}")))
-        })
     }
 }
 
