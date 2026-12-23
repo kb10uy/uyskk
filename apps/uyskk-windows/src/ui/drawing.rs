@@ -20,7 +20,7 @@ use windows::{
         },
         System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
     },
-    core::{PCWSTR, Result, w},
+    core::{HSTRING, PCWSTR, Result, w},
 };
 
 pub const DEFAULT_DPI: f32 = 96.0;
@@ -104,13 +104,21 @@ impl Factories {
     }
 
     pub(crate) fn text_format(&self, size: f32) -> Result<IDWriteTextFormat> {
-        self.weighted_text_format(size, DWRITE_FONT_WEIGHT_NORMAL)
+        self.weighted_text_format(FONT_FAMILY, size, DWRITE_FONT_WEIGHT_NORMAL)
     }
 
-    fn weighted_text_format(&self, size: f32, weight: DWRITE_FONT_WEIGHT) -> Result<IDWriteTextFormat> {
+    pub(crate) fn text_format_of(&self, family: &str, size: f32) -> Result<IDWriteTextFormat> {
+        if family.is_empty() {
+            return self.text_format(size);
+        }
+        let family = HSTRING::from(family);
+        self.weighted_text_format(PCWSTR(family.as_ptr()), size, DWRITE_FONT_WEIGHT_NORMAL)
+    }
+
+    fn weighted_text_format(&self, family: PCWSTR, size: f32, weight: DWRITE_FONT_WEIGHT) -> Result<IDWriteTextFormat> {
         unsafe {
             let format = self.directwrite.CreateTextFormat(
-                FONT_FAMILY,
+                family,
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -142,7 +150,8 @@ impl Factories {
         weight: DWRITE_FONT_WEIGHT,
         extent: f32,
     ) -> Result<IDWriteTextLayout> {
-        let layout = self.layout(text, &self.weighted_text_format(size, weight)?, extent, extent)?;
+        let format = self.weighted_text_format(FONT_FAMILY, size, weight)?;
+        let layout = self.layout(text, &format, extent, extent)?;
         unsafe { layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }?;
         Ok(layout)
     }

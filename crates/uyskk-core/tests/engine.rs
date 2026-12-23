@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use uyskk_core::{
-    Choice, Config, Conversion, Dictionary, DictionaryError, Engine, Function, InputMode, Key, LookupKey,
-    MemoryDictionary, ProcessResult, parse_key_sequence,
+    Behavior, Choice, Config, Conversion, Dictionary, DictionaryError, Engine, Function, InputMode, Key, LookupKey,
+    MemoryDictionary, ProcessResult, SelectionBackspace, parse_key_sequence,
 };
 
 const H: InputMode = InputMode::Hiragana;
@@ -34,6 +34,14 @@ fn engine_with(dictionary: Arc<dyn Dictionary>) -> Engine {
 
 fn engine() -> Engine {
     engine_with(Arc::new(dictionary()))
+}
+
+fn behaving(behavior: Behavior, dictionary: Arc<dyn Dictionary>) -> Engine {
+    let config = Config {
+        behavior,
+        ..Config::default()
+    };
+    Engine::new(Arc::new(config), dictionary)
 }
 
 fn feed(engine: &mut Engine, keys: &str) -> String {
@@ -1097,24 +1105,31 @@ fn keeps_invariants_for_random_key_sequences() {
          C-q C-j C-g C-h C-m C-c C-v A-x RET SPC S-SPC DEL ESC TAB S-TAB Left Right Home End C-a C-e Delete Y Henkan Muhenkan",
     )
     .unwrap();
-    let mut engine = engine_with_mode_keys();
-    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-    for _ in 0..50_000 {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let key = &keys[(seed % keys.len() as u64) as usize];
+    let switched = Behavior {
+        auto_start_conversion: vec!["お".to_owned(), "、".to_owned()],
+        commit_unique_candidate: true,
+        backspace_in_selection: SelectionBackspace::Previous,
+        delete_okuri_on_cancel: true,
+    };
+    for mut engine in [engine_with_mode_keys(), behaving(switched, Arc::new(dictionary()))] {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..50_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let key = &keys[(seed % keys.len() as u64) as usize];
 
-        let before = (preedit(&engine), engine.snapshot().mode);
-        let expected = engine.would_consume(key);
-        let result = engine.process_key(key);
-        assert_eq!(result.consumed, expected, "{key:?}");
-        if !result.consumed {
-            assert_eq!(result, ProcessResult::default(), "{key:?}");
-            assert_eq!((preedit(&engine), engine.snapshot().mode), before, "{key:?}");
-        }
-        if let Some(candidates) = engine.snapshot().candidates {
-            assert!(candidates.selected < candidates.items.len());
+            let before = (preedit(&engine), engine.snapshot().mode);
+            let expected = engine.would_consume(key);
+            let result = engine.process_key(key);
+            assert_eq!(result.consumed, expected, "{key:?}");
+            if !result.consumed {
+                assert_eq!(result, ProcessResult::default(), "{key:?}");
+                assert_eq!((preedit(&engine), engine.snapshot().mode), before, "{key:?}");
+            }
+            if let Some(candidates) = engine.snapshot().candidates {
+                assert!(candidates.selected < candidates.items.len());
+            }
         }
     }
 }
@@ -1637,4 +1652,126 @@ fn registers_a_reading_with_numbers_as_a_numeric_entry() {
         assert_eq!(feed(&mut engine, keys), committed, "{keys}");
         assert_eq!(*dictionary.learned.lock().unwrap(), [learned], "{keys}");
     }
+}
+
+#[track_caller]
+fn check_behavior(behavior: &Behavior, rows: &[(InputMode, &str, &str, &str)]) {
+    for &(mode, keys, expected_preedit, expected_committed) in rows {
+        let mut engine = behaving(behavior.clone(), Arc::new(dictionary()));
+        engine.set_mode(mode);
+        let committed = feed(&mut engine, keys);
+        assert_eq!(
+            (preedit(&engine).as_str(), committed.as_str()),
+            (expected_preedit, expected_committed),
+            "{keys}"
+        );
+    }
+}
+
+#[test]
+fn starts_a_conversion_at_the_kana_that_are_set_to() {
+    let behavior = Behavior {
+        auto_start_conversion: vec!["を".to_owned(), "、".to_owned(), String::new()],
+        ..Behavior::default()
+    };
+    check_behavior(
+        &behavior,
+        &[
+            (H, "K a n j i w o", "▼漢字を", ""),
+            (H, "K a n j i w o SPC", "▼感じを", ""),
+            (H, "K a n j i w o C-j", "", "漢字を"),
+            (H, "K a n j i , a", "", "漢字、あ"),
+            (H, "K a n j i w o DEL", "", "漢字"),
+            (K, "K a n j i w o", "▼漢字ヲ", ""),
+            (H, "K a n j i w o C-g", "▽かんじを", ""),
+            (H, "K a n j i w o x", "▽かんじを", ""),
+            (H, "K a n j i w o C-g ,", "[登録:かんじを]", ""),
+            (H, "K a n j i w", "▽かんじw", ""),
+            (H, "K a n j i n o", "▽かんじの", ""),
+            (H, "W o", "▽を", ""),
+            (H, "W o w o", "[登録:を]", ""),
+            (H, "K a n j i Left w o", "▽かんをじ", ""),
+            (H, "O k u R i w o", "", "送りを"),
+            (H, "/ s k k ,", "▽skk,", ""),
+            (H, "H o g e w o", "[登録:ほげ]", ""),
+            (H, "H o g e w o h o g e RET", "", "ほげを"),
+            (H, "H o g e w o RET", "▽ほげを", ""),
+        ],
+    );
+    check(&[(H, "K a n j i w o ,", "▽かんじを、", "", H)]);
+
+    let learning = Arc::new(Learning::default());
+    let mut engine = behaving(behavior, learning.clone());
+    assert_eq!(feed(&mut engine, "K a n j i w o SPC C-j"), "感じを");
+    assert_eq!(*learning.learned.lock().unwrap(), ["かんじ 感じ"]);
+}
+
+#[test]
+fn commits_the_only_candidate_at_once_when_set_to() {
+    let behavior = Behavior {
+        commit_unique_candidate: true,
+        ..Behavior::default()
+    };
+    check_behavior(
+        &behavior,
+        &[
+            (H, "N i h o n g o SPC", "", "日本語"),
+            (H, "K a n g a E r u", "", "考える"),
+            (H, "K a n j i SPC", "▼漢字", ""),
+            (H, "H o g e SPC", "[登録:ほげ]", ""),
+            (H, "H o g e SPC N i h o n g o SPC", "[登録:ほげ]日本語", ""),
+        ],
+    );
+    check(&[(H, "N i h o n g o SPC", "▼日本語", "", H)]);
+
+    let learning = Arc::new(Learning::default());
+    let mut engine = behaving(behavior, learning.clone());
+    feed(&mut engine, "N i h o n g o SPC");
+    assert_eq!(*learning.learned.lock().unwrap(), ["にほんご 日本語"]);
+}
+
+#[test]
+fn backspace_goes_back_a_candidate_when_set_to() {
+    let behavior = Behavior {
+        backspace_in_selection: SelectionBackspace::Previous,
+        ..Behavior::default()
+    };
+    check_behavior(
+        &behavior,
+        &[
+            (H, "K a n j i SPC SPC DEL", "▼漢字", ""),
+            (H, "K a n j i SPC SPC DEL C-h", "▽かんじ", ""),
+            (H, "K a n j i SPC DEL DEL", "▽かん", ""),
+            (H, "O k u R i DEL", "▽おくり", ""),
+            (H, "K a n j i SPC X DEL", "▼漢字", ""),
+        ],
+    );
+    let names: Vec<String> = (1..=20).map(|number| format!("候{number}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut listed = dictionary();
+    listed.insert("こう", &names);
+    let mut engine = behaving(behavior, Arc::new(listed));
+    feed(&mut engine, "K o u SPC SPC SPC SPC SPC SPC");
+    assert_eq!(preedit(&engine), "▼候12");
+    feed(&mut engine, "DEL");
+    assert_eq!(preedit(&engine), "▼候5");
+}
+
+#[test]
+fn cancel_drops_the_okurigana_when_set_to() {
+    let behavior = Behavior {
+        delete_okuri_on_cancel: true,
+        ..Behavior::default()
+    };
+    check_behavior(
+        &behavior,
+        &[
+            (H, "O k u R i C-g", "▽おく", ""),
+            (H, "O k u R i ESC", "▽おく", ""),
+            (H, "O k u R i x", "▽おくり", ""),
+            (H, "O k u R i SPC x x", "▽おくり", ""),
+            (H, "K a n j i SPC C-g", "▽かんじ", ""),
+        ],
+    );
+    check(&[(H, "O k u R i C-g", "▽おくり", "", H)]);
 }

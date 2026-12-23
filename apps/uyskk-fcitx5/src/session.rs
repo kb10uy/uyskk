@@ -20,7 +20,7 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(candidates: &Candidates<'_>, config: &Config) -> Option<Self> {
+    fn new(candidates: &Candidates<'_>, config: &Config, annotations: bool) -> Option<Self> {
         let page = candidates.page.clone()?;
         let total = candidates.items.len();
         let mut labels = candidates.labels.chars();
@@ -29,7 +29,7 @@ impl Page {
                 .next()
                 .map_or_else(String::new, |label| format!("{}. ", label.to_ascii_uppercase())),
             text: candidate.text.clone(),
-            annotation: candidate.annotation.clone().unwrap_or_default(),
+            annotation: candidate.annotation.clone().filter(|_| annotations).unwrap_or_default(),
         });
         let before = page.start.checked_sub(1);
         Some(Self {
@@ -60,7 +60,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(shared: OpenShelf, mode: InputMode) -> Self {
-        let config = Arc::clone(&shared.config.borrow());
+        let config = Arc::clone(&shared.view.borrow().config);
         let mut engine = Engine::new(Arc::clone(&config), shared.shelf.clone());
         engine.set_mode(mode);
         Self {
@@ -94,7 +94,7 @@ impl Session {
 
     // Only a key applies a new configuration, so that a row that is clicked is the one that was shown.
     fn follow_config(&mut self) {
-        let config = Arc::clone(&self.shared.config.borrow());
+        let config = Arc::clone(&self.shared.view.borrow().config);
         if !Arc::ptr_eq(&config, &self.config) {
             self.engine.set_config(Arc::clone(&config));
             self.config = config;
@@ -118,9 +118,10 @@ impl Session {
         let looked_up = snapshot.candidates.is_some() || !snapshot.preedit.registrations.is_empty();
         self.preedit = snapshot.preedit.to_string();
         self.cursor = snapshot.preedit.cursor();
+        let annotations = self.shared.view.borrow().annotations;
         self.page = snapshot
             .candidates
-            .and_then(|candidates| Page::new(&candidates, &self.config));
+            .and_then(|candidates| Page::new(&candidates, &self.config, annotations));
         self.notice = match result.error {
             Some(error) => {
                 report(error.to_string());

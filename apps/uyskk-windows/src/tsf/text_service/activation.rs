@@ -74,7 +74,14 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 conversion,
                 indicator,
             });
-            self.adopt_compartments()
+            let unset = self.activation(|activation| activation.open.value().is_none())?;
+            match self.state.get().view.borrow().initial_mode.filter(|_| unset) {
+                Some(mode) => {
+                    self.switch_mode(mode, None);
+                    Ok(())
+                }
+                None => self.adopt_compartments(),
+            }
         })
     }
 

@@ -3,7 +3,11 @@ fn main() -> windows::core::Result<()> {
     use std::{env, rc::Rc};
 
     use uyskk_core::{Candidate, CandidateList, Candidates};
-    use uyskk_windows::{candidate_window::CandidateWindow, candidates::Page, drawing::Factories};
+    use uyskk_windows::{
+        candidate_window::CandidateWindow,
+        candidates::{Page, Style},
+        drawing::Factories,
+    };
     use windows::Win32::{
         Foundation::RECT,
         UI::{
@@ -34,6 +38,7 @@ fn main() -> windows::core::Result<()> {
     let mut arguments = env::args().skip(1).map(|argument| argument.parse().ok());
     let selected = arguments.next().flatten().unwrap_or(5);
     let seconds = arguments.next().flatten().unwrap_or(10);
+    let font_size = arguments.next().flatten().unwrap_or(16);
 
     let items: Vec<Candidate> = ENTRIES
         .iter()
@@ -44,18 +49,20 @@ fn main() -> windows::core::Result<()> {
         .collect();
     let selected = selected.min(items.len() - 1);
     let list = CandidateList::default();
-    let Some(page) = Page::new(&Candidates {
+    let candidates = Candidates {
         items: &items,
         selected,
         page: list.page(selected, items.len()),
         labels: &list.labels[0],
-    }) else {
+    };
+    let Some(page) = Page::new(&candidates, true) else {
         println!("candidate {selected} is shown without the window");
         return Ok(());
     };
 
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }?;
-    let window = CandidateWindow::new(Rc::new(Factories::new()?))?;
+    let style = Style::new("", font_size as u32, 320);
+    let window = CandidateWindow::new(Rc::new(Factories::new()?), style)?;
     let anchor = RECT {
         left: 200,
         top: 200,

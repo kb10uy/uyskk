@@ -1,7 +1,7 @@
 use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crate::{
-    config::{Config, Function},
+    config::{Config, Function, SelectionBackspace},
     dictionary::{Candidate, Dictionary, DictionaryError, LookupKey, Okuri, numeric_key},
     kana::{okuri_consonant, to_fullwidth_ascii, to_halfwidth_katakana, to_katakana},
     key::{Key, KeyEvent},
@@ -147,6 +147,7 @@ struct OkuriInput {
 struct Composing {
     reading: String,
     okuri: Option<OkuriInput>,
+    tail: String,
     abbrev: bool,
     cursor: usize,
 }
@@ -157,6 +158,7 @@ impl Composing {
             cursor: reading.len(),
             reading,
             okuri: None,
+            tail: String::new(),
             abbrev,
         }
     }
@@ -180,6 +182,10 @@ impl Composing {
         self.okuri.as_ref().map_or("", |okuri| &okuri.kana)
     }
 
+    fn following(&self) -> String {
+        format!("{}{}", self.okuri_kana(), self.tail)
+    }
+
     fn key(&self) -> LookupKey<'_> {
         LookupKey {
             stem: &self.reading,
@@ -194,8 +200,23 @@ impl Composing {
         if let Some(okuri) = self.okuri.take() {
             self.reading.push_str(&okuri.kana);
         }
+        self.reading.push_str(&mem::take(&mut self.tail));
         self.cursor = self.reading.len();
         self
+    }
+
+    fn start_automatically(&mut self, keywords: &[String]) {
+        let ends = |keyword: &&String| {
+            !keyword.is_empty() && self.reading.len() > keyword.len() && self.reading.ends_with(keyword.as_str())
+        };
+        if self.okuri.is_none()
+            && !self.abbrev
+            && self.cursor == self.reading.len()
+            && let Some(keyword) = keywords.iter().find(ends)
+        {
+            self.tail = self.reading.split_off(self.reading.len() - keyword.len());
+            self.cursor = self.reading.len();
+        }
     }
 }
 
@@ -220,7 +241,7 @@ impl Selecting {
         format!(
             "{}{}",
             self.candidates[self.index].text,
-            mode.kana(self.source.okuri_kana())
+            mode.kana(&self.source.following())
         )
     }
 }
@@ -382,7 +403,7 @@ impl Engine {
                 _ => return result,
             },
             Choice::Commit => self.commit(self.mode, &mut result),
-            Choice::Cancel => self.cancel(),
+            Choice::Cancel => self.cancel(!self.config.behavior.delete_okuri_on_cancel),
             Choice::NextPage | Choice::PreviousPage => {
                 self.turn_page(choice == Choice::NextPage);
             }
@@ -419,14 +440,14 @@ impl Engine {
             State::Selecting(selecting) => (
                 Conversion::Selecting {
                     candidate: selecting.candidates[selecting.index].text.clone(),
-                    okuri: self.mode.kana(selecting.source.okuri_kana()),
+                    okuri: self.mode.kana(&selecting.source.following()),
                 },
                 Some(self.candidates(selecting)),
             ),
             State::Purging(selecting) => (
                 Conversion::Purging {
                     candidate: selecting.candidates[selecting.index].text.clone(),
-                    okuri: self.mode.kana(selecting.source.okuri_kana()),
+                    okuri: self.mode.kana(&selecting.source.following()),
                 },
                 Some(self.candidates(selecting)),
             ),
@@ -662,7 +683,7 @@ impl Engine {
                 self.commit(self.mode, result);
                 self.mode = InputMode::FullwidthAscii;
             }
-            Function::Cancel => self.cancel(),
+            Function::Cancel => self.cancel(!self.config.behavior.delete_okuri_on_cancel),
             Function::Backspace => self.backspace(result),
             Function::NextCandidate => self.next_candidate(result),
             Function::PreviousCandidate => self.previous_candidate(),
@@ -755,6 +776,7 @@ impl Engine {
             self.config.romaji.feed(&mut self.pending, ch)
         };
         let complete = self.pending.is_empty();
+        let typed = complete && !kana.is_empty();
         let ready = match &mut self.state {
             State::Normal if !point => {
                 result.committed.push_str(&self.mode.kana(&kana));
@@ -790,7 +812,10 @@ impl Engine {
                     }
                     None => composing.insert(&kana),
                 }
-                complete && !composing.okuri_kana().is_empty()
+                if typed {
+                    composing.start_automatically(&self.config.behavior.auto_start_conversion);
+                }
+                complete && !composing.following().is_empty()
             }
             State::Selecting(_) | State::Purging(_) => false,
         };
@@ -823,9 +848,12 @@ impl Engine {
         }
     }
 
-    fn cancel(&mut self) {
+    fn cancel(&mut self, keep_okuri: bool) {
         self.pending.clear();
-        if let State::Selecting(selecting) = mem::replace(&mut self.state, State::Normal) {
+        if let State::Selecting(mut selecting) = mem::replace(&mut self.state, State::Normal) {
+            if !keep_okuri {
+                selecting.source.okuri = None;
+            }
             self.state = State::Composing(selecting.source.unmarked());
         }
     }
@@ -839,6 +867,11 @@ impl Engine {
                 composing.okuri = None;
             }
             return;
+        }
+        if self.config.behavior.backspace_in_selection == SelectionBackspace::Previous
+            && matches!(self.state, State::Selecting(_))
+        {
+            return self.previous_candidate();
         }
         match mem::replace(&mut self.state, State::Normal) {
             State::Normal => {}
@@ -1000,7 +1033,7 @@ impl Engine {
                     .find(|generated| generated.source == candidate.source)
             });
         result.committed.push_str(&generated.unwrap_or(candidate).text);
-        result.committed.push_str(&self.mode.kana(source.okuri_kana()));
+        result.committed.push_str(&self.mode.kana(&source.following()));
     }
 
     fn previous_candidate(&mut self) {
@@ -1010,7 +1043,7 @@ impl Engine {
             self.step(false)
         };
         if !moved {
-            self.cancel();
+            self.cancel(true);
         }
     }
 
@@ -1056,11 +1089,15 @@ impl Engine {
         match self.dictionary.lookup(&composing.key()) {
             Ok(candidates) if candidates.is_empty() => self.register(Origin::Unknown(composing)),
             Ok(candidates) => {
+                let unique = candidates.len() == 1 && self.config.behavior.commit_unique_candidate;
                 self.state = State::Selecting(Selecting {
                     source: composing,
                     candidates,
                     index: 0,
                 });
+                if unique {
+                    self.commit(self.mode, result);
+                }
             }
             Err(error) => {
                 result.error = Some(error);

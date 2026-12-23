@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -7,75 +6,141 @@ use std::{
 
 use etcetera::base_strategy::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
-use uyskk_core::CandidateList;
-use uyskk_dictionary::{DictionaryStack, SkkDictionary};
+use uyskk_core::{Behavior, CandidateList, Config, InputMode, RomajiTable, SelectionBackspace};
+use uyskk_dictionary::{DictionaryStack, Katakana, SkkDictionary};
 use uyskk_lua::LuaCode;
-use uyskk_protocol::{FrontendSettings, RomajiRule};
+use uyskk_protocol::FrontendSettings;
+
+use crate::rule::{self, Rule};
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub dictionaries: Vec<DictionaryFile>,
     pub personal_dictionary: Option<PersonalFile>,
-    pub candidate_list: CandidateListSettings,
-    pub mode_chip: ModeChipSettings,
-    pub keymap: KeymapSettings,
-    pub romaji: RomajiSettings,
+    pub rule: Option<String>,
+    pub behavior: BehaviorSettings,
+    pub view: ViewSettings,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct KeymapSettings {
-    pub functions: BTreeMap<String, Vec<String>>,
-    pub conversion_points: BTreeMap<char, char>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Hiragana,
+    Katakana,
+    HalfwidthKatakana,
+    FullwidthAscii,
+    Direct,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct RomajiSettings {
-    pub remove: Vec<String>,
-    pub rules: BTreeMap<String, RuleSettings>,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackspaceInSelection {
+    #[default]
+    Commit,
+    Previous,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(untagged, expecting = "a string or a table with `output` and `next`")]
-pub enum RuleSettings {
-    Output(String),
-    Continued {
-        output: String,
-        #[serde(default)]
-        next: String,
-    },
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OkuriganaMatch {
+    #[default]
+    Precede,
+    Strict,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CandidateListSettings {
-    pub inline: u32,
-    pub page_size: u32,
-    pub labels: Vec<String>,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Punctuation {
+    #[default]
+    Jp,
+    En,
+    JpEn,
+    EnJp,
 }
 
-impl Default for CandidateListSettings {
-    fn default() -> Self {
-        let list = CandidateList::default();
-        Self {
-            inline: list.inline as u32,
-            page_size: list.page_size as u32,
-            labels: list.labels,
+impl Punctuation {
+    fn apply(self, romaji: &mut RomajiTable) {
+        let (period, comma) = match self {
+            Self::Jp => return,
+            Self::En => ("．", "，"),
+            Self::JpEn => ("。", "，"),
+            Self::EnJp => ("．", "、"),
+        };
+        let rules = romaji.rules().filter_map(|(input, output, next)| {
+            let mark = match output {
+                "。" => period,
+                "、" => comma,
+                _ => return None,
+            };
+            Some((input.to_owned(), mark, next.to_owned()))
+        });
+        for (input, mark, next) in rules.collect::<Vec<_>>() {
+            romaji.insert(&input, mark, &next);
         }
     }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-pub struct ModeChipSettings {
-    pub on_focus: bool,
+pub struct BehaviorSettings {
+    pub initial_mode: Option<Mode>,
+    pub auto_start_conversion: Vec<String>,
+    pub commit_unique_candidate: bool,
+    pub backspace_in_selection: BackspaceInSelection,
+    pub delete_okuri_on_cancel: bool,
+    pub okurigana_match: OkuriganaMatch,
+    pub katakana_candidate: bool,
+    pub learning: bool,
+    pub punctuation: Punctuation,
 }
 
-impl Default for ModeChipSettings {
+impl Default for BehaviorSettings {
     fn default() -> Self {
-        Self { on_focus: true }
+        Self {
+            initial_mode: None,
+            auto_start_conversion: Vec::new(),
+            commit_unique_candidate: false,
+            backspace_in_selection: BackspaceInSelection::Commit,
+            delete_okuri_on_cancel: false,
+            okurigana_match: OkuriganaMatch::Precede,
+            katakana_candidate: false,
+            learning: true,
+            punctuation: Punctuation::Jp,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    pub candidate_inline: u32,
+    pub candidate_page_size: u32,
+    pub candidate_labels: Vec<String>,
+    pub candidate_font: Option<String>,
+    pub candidate_font_size: u32,
+    pub candidate_max_width: u32,
+    pub candidate_annotations: bool,
+    pub chip_on_focus: bool,
+    pub chip_on_mode_change: bool,
+    pub chip_duration_ms: u32,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        let frontend = FrontendSettings::default();
+        Self {
+            candidate_inline: frontend.inline,
+            candidate_page_size: frontend.page_size,
+            candidate_labels: frontend.labels,
+            candidate_font: None,
+            candidate_font_size: frontend.candidate_font_size,
+            candidate_max_width: frontend.candidate_max_width,
+            candidate_annotations: frontend.candidate_annotations,
+            chip_on_focus: frontend.chip_on_focus,
+            chip_on_mode_change: frontend.chip_on_mode_change,
+            chip_duration_ms: frontend.chip_duration,
+        }
     }
 }
 
@@ -89,18 +154,6 @@ pub struct DictionaryFile {
     pub path: PathBuf,
     pub encoding: Option<String>,
     pub lua: Option<PathBuf>,
-}
-
-fn rule((input, rule): (&String, &RuleSettings)) -> RomajiRule {
-    let (output, next) = match rule {
-        RuleSettings::Output(output) => (output, ""),
-        RuleSettings::Continued { output, next } => (output, next.as_str()),
-    };
-    RomajiRule {
-        input: input.clone(),
-        output: output.clone(),
-        next: next.to_owned(),
-    }
 }
 
 pub struct Directories {
@@ -121,30 +174,57 @@ impl Directories {
 }
 
 impl Settings {
-    pub fn load(directory: &Path) -> io::Result<Self> {
-        match fs::read_to_string(directory.join("config.toml")) {
-            Ok(text) => {
-                let settings: Self =
-                    toml::from_str(&text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?;
-                settings.frontend().config()?;
-                Ok(settings)
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
+    pub fn load(directory: &Path) -> io::Result<(Self, FrontendSettings)> {
+        let path = directory.join("config.toml");
+        let named = |kind: ErrorKind, reason: String| io::Error::new(kind, format!("{}: {reason}", path.display()));
+        let settings = match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).map_err(|error| named(ErrorKind::InvalidData, error.to_string()))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(named(error.kind(), error.to_string())),
+        };
+        let frontend = settings.frontend(directory)?;
+        Ok((settings, frontend))
     }
 
-    pub fn frontend(&self) -> FrontendSettings {
-        FrontendSettings {
-            inline: self.candidate_list.inline,
-            page_size: self.candidate_list.page_size,
-            labels: self.candidate_list.labels.clone(),
-            chip_on_focus: self.mode_chip.on_focus,
-            functions: self.keymap.functions.clone().into_iter().collect(),
-            conversion_points: self.keymap.conversion_points.clone().into_iter().collect(),
-            removed_rules: self.romaji.remove.clone(),
-            rules: self.romaji.rules.iter().map(rule).collect(),
-        }
+    fn frontend(&self, directory: &Path) -> io::Result<FrontendSettings> {
+        let Rule { keymap, mut romaji } = Rule::load(self.rule.as_deref().unwrap_or(rule::DEFAULT), directory)?;
+        let Self { behavior, view, .. } = self;
+        behavior.punctuation.apply(&mut romaji);
+        let config = Config {
+            romaji,
+            keymap,
+            candidate_list: CandidateList {
+                inline: view.candidate_inline as usize,
+                page_size: view.candidate_page_size as usize,
+                labels: view.candidate_labels.clone(),
+            },
+            behavior: Behavior {
+                auto_start_conversion: behavior.auto_start_conversion.clone(),
+                commit_unique_candidate: behavior.commit_unique_candidate,
+                backspace_in_selection: match behavior.backspace_in_selection {
+                    BackspaceInSelection::Commit => SelectionBackspace::Commit,
+                    BackspaceInSelection::Previous => SelectionBackspace::Previous,
+                },
+                delete_okuri_on_cancel: behavior.delete_okuri_on_cancel,
+            },
+        };
+        Ok(FrontendSettings {
+            chip_on_focus: view.chip_on_focus,
+            initial_mode: behavior.initial_mode.map(|mode| match mode {
+                Mode::Hiragana => InputMode::Hiragana,
+                Mode::Katakana => InputMode::Katakana,
+                Mode::HalfwidthKatakana => InputMode::HalfwidthKatakana,
+                Mode::FullwidthAscii => InputMode::FullwidthAscii,
+                Mode::Direct => InputMode::Direct,
+            }),
+            candidate_font: view.candidate_font.clone().unwrap_or_default(),
+            candidate_font_size: view.candidate_font_size,
+            candidate_max_width: view.candidate_max_width,
+            candidate_annotations: view.candidate_annotations,
+            chip_on_mode_change: view.chip_on_mode_change,
+            chip_duration: view.chip_duration_ms,
+            ..FrontendSettings::new(&config)
+        })
     }
 
     pub fn personal_path(&self, directories: &Directories) -> PathBuf {
@@ -162,6 +242,9 @@ impl Settings {
     pub fn open_dictionaries(&self, directory: &Path, warn: fn(String)) -> (DictionaryStack, Vec<String>) {
         let mut stack = DictionaryStack::default();
         let mut unread = Vec::new();
+        if self.behavior.katakana_candidate {
+            stack.push(Katakana);
+        }
         for file in &self.dictionaries {
             let path = directory.join(&file.path);
             let loaded = SkkDictionary::load(&path, file.encoding.as_deref(), |line, reason| {
@@ -169,6 +252,7 @@ impl Settings {
             });
             match loaded {
                 Ok(mut dictionary) => {
+                    dictionary.set_strict(self.behavior.okurigana_match == OkuriganaMatch::Strict);
                     if let Some(lua) = &file.lua {
                         let lua = directory.join(lua);
                         match LuaCode::load(&lua, warn) {
@@ -193,25 +277,31 @@ impl Settings {
 mod tests {
     use std::{env, process, sync::Mutex};
 
-    use uyskk_core::{Candidate, Dictionary, LookupKey};
+    use uyskk_core::{Candidate, Dictionary, LookupKey, Okuri};
 
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
         let directory = env::temp_dir().join(format!("uyskk-settings-test-{}-{name}", process::id()));
-        fs::create_dir_all(&directory).unwrap();
+        fs::create_dir_all(directory.join("rules")).unwrap();
         directory
     }
 
-    fn texts(stack: &DictionaryStack, stem: &str) -> Vec<String> {
-        let candidates = stack.lookup(&LookupKey { stem, okuri: None }).unwrap();
+    fn texts(stack: &DictionaryStack, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
+        let candidates = stack.lookup(&LookupKey { stem, okuri }).unwrap();
         candidates.into_iter().map(|Candidate { text, .. }| text).collect()
     }
 
+    fn frontend(directory: &Path, config: &str) -> FrontendSettings {
+        fs::write(directory.join("config.toml"), config).unwrap();
+        Settings::load(directory).unwrap().1
+    }
+
     #[test]
-    fn a_missing_file_means_no_dictionaries() {
+    fn a_missing_file_means_no_dictionaries_and_the_defaults_of_the_engine() {
         let directory = scratch("missing");
-        assert_eq!(Settings::load(&directory).unwrap(), Settings::default());
+        let loaded = Settings::load(&directory).unwrap();
+        assert_eq!(loaded, (Settings::default(), FrontendSettings::default()));
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -230,7 +320,8 @@ mod tests {
             "path = \"learned.dic\"\n",
         );
         fs::write(directory.join("config.toml"), text).unwrap();
-        let settings = Settings::load(&directory).unwrap();
+        let (settings, frontend) = Settings::load(&directory).unwrap();
+        assert_eq!(frontend, FrontendSettings::default());
         let expected = [
             DictionaryFile {
                 path: "C:/dictionaries/SKK-JISYO.L".into(),
@@ -269,113 +360,167 @@ mod tests {
     }
 
     #[test]
-    fn frontend_settings_default_to_those_of_the_engine() {
-        let directory = scratch("frontend");
-        let defaults = FrontendSettings {
-            inline: 4,
-            page_size: 7,
-            labels: vec!["asdfjkl".to_owned(), "1234567".to_owned()],
-            chip_on_focus: true,
-            functions: Vec::new(),
-            conversion_points: Vec::new(),
-            removed_rules: Vec::new(),
-            rules: Vec::new(),
-        };
-        assert_eq!(Settings::load(&directory).unwrap().frontend(), defaults);
-        fs::write(directory.join("config.toml"), "[candidate_list]\ninline = 0\n").unwrap();
+    fn the_view_reaches_the_frontend() {
+        let directory = scratch("view");
         let expected = FrontendSettings {
             inline: 0,
-            ..defaults.clone()
+            ..FrontendSettings::default()
         };
-        assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
+        assert_eq!(frontend(&directory, "[view]\ncandidate_inline = 0\n"), expected);
         let text = concat!(
-            "[candidate_list]\n",
-            "page_size = 9\n",
-            "labels = [\"123456789\"]\n",
-            "[mode_chip]\n",
-            "on_focus = false\n",
+            "[view]\n",
+            "candidate_page_size = 9\n",
+            "candidate_labels = [\"123456789\"]\n",
+            "candidate_font = \"Meiryo UI\"\n",
+            "candidate_font_size = 20\n",
+            "candidate_max_width = 480\n",
+            "candidate_annotations = false\n",
+            "chip_on_focus = false\n",
+            "chip_on_mode_change = false\n",
+            "chip_duration_ms = 800\n",
         );
-        fs::write(directory.join("config.toml"), text).unwrap();
         let expected = FrontendSettings {
-            inline: 4,
             page_size: 9,
             labels: vec!["123456789".to_owned()],
+            candidate_font: "Meiryo UI".to_owned(),
+            candidate_font_size: 20,
+            candidate_max_width: 480,
+            candidate_annotations: false,
             chip_on_focus: false,
-            ..defaults
+            chip_on_mode_change: false,
+            chip_duration: 800,
+            ..FrontendSettings::default()
         };
-        assert_eq!(Settings::load(&directory).unwrap().frontend(), expected);
-        fs::write(directory.join("config.toml"), "[candidate_list]\ninline = -1\n").unwrap();
+        assert_eq!(frontend(&directory, text), expected);
+        fs::write(directory.join("config.toml"), "[view]\ncandidate_inline = -1\n").unwrap();
         assert_eq!(Settings::load(&directory).unwrap_err().kind(), ErrorKind::InvalidData);
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn the_keymap_and_the_romaji_table_reach_the_frontend_as_changes() {
-        let directory = scratch("keymap");
+    fn the_behavior_reaches_the_frontend_and_the_dictionaries() {
+        let directory = scratch("behavior");
         let text = concat!(
-            "[keymap.functions]\n",
-            "next_candidate = [\"SPC\", \"TAB\"]\n",
-            "hiragana_mode = [\"Henkan\"]\n",
-            "direct_mode = [\"Muhenkan\"]\n",
-            "[keymap.conversion_points]\n",
-            "\"+\" = \";\"\n",
-            "[romaji]\n",
-            "remove = [\"zl\", \"zh\"]\n",
-            "[romaji.rules]\n",
-            "\";\" = \"っ\"\n",
-            "ng = { output = \"ん\", next = \"g\" }\n",
-            "la = { output = \"ぁ\" }\n",
+            "[behavior]\n",
+            "initial_mode = \"halfwidth_katakana\"\n",
+            "auto_start_conversion = [\"を\", \"、\"]\n",
+            "commit_unique_candidate = true\n",
+            "backspace_in_selection = \"previous\"\n",
+            "delete_okuri_on_cancel = true\n",
+            "okurigana_match = \"strict\"\n",
+            "katakana_candidate = true\n",
+            "learning = false\n",
         );
-        fs::write(directory.join("config.toml"), text).unwrap();
-        let settings = Settings::load(&directory).unwrap().frontend();
-        let rule = |input: &str, output: &str, next: &str| RomajiRule {
-            input: input.to_owned(),
-            output: output.to_owned(),
-            next: next.to_owned(),
+        let expected = FrontendSettings {
+            behavior: Behavior {
+                auto_start_conversion: vec!["を".to_owned(), "、".to_owned()],
+                commit_unique_candidate: true,
+                backspace_in_selection: SelectionBackspace::Previous,
+                delete_okuri_on_cancel: true,
+            },
+            initial_mode: Some(InputMode::HalfwidthKatakana),
+            ..FrontendSettings::default()
         };
-        let functions = [
-            ("direct_mode".to_owned(), vec!["Muhenkan".to_owned()]),
-            ("hiragana_mode".to_owned(), vec!["Henkan".to_owned()]),
-            ("next_candidate".to_owned(), vec!["SPC".to_owned(), "TAB".to_owned()]),
-        ];
-        assert_eq!(settings.functions, functions);
-        assert_eq!(settings.conversion_points, [('+', ';')]);
-        assert_eq!(settings.removed_rules, ["zl", "zh"]);
-        let rules = [rule(";", "っ", ""), rule("la", "ぁ", ""), rule("ng", "ん", "g")];
-        assert_eq!(settings.rules, rules);
+        assert_eq!(frontend(&directory, text), expected);
+        let settings = Settings::load(&directory).unwrap().0;
+        assert!(!settings.behavior.learning);
+
+        fs::write(directory.join("base.utf8"), "おおk /大/[く/多/]/[き/巨/]/\n").unwrap();
+        let open = |behavior: &str| {
+            let text = format!("[[dictionaries]]\npath = \"base.utf8\"\n[behavior]\n{behavior}");
+            fs::write(directory.join("config.toml"), text).unwrap();
+            let settings = Settings::load(&directory).unwrap().0;
+            settings.open_dictionaries(&directory, |warning| panic!("{warning}")).0
+        };
+        let okuri = Some(Okuri {
+            consonant: 'k',
+            kana: "く",
+        });
+        let plain = open("");
+        assert_eq!(texts(&plain, "おお", okuri), ["多", "大", "巨"]);
+        assert_eq!(texts(&plain, "てすと", None), [""; 0]);
+        let switched = open("okurigana_match = \"strict\"\nkatakana_candidate = true\n");
+        assert_eq!(texts(&switched, "おお", okuri), ["多", "大"]);
+        assert_eq!(texts(&switched, "てすと", None), ["テスト"]);
+
+        for text in [
+            "initial_mode = \"kana\"\n",
+            "punctuation = \"jp-en\"\n",
+            "learning = 1\n",
+        ] {
+            fs::write(directory.join("config.toml"), format!("[behavior]\n{text}")).unwrap();
+            let error = Settings::load(&directory).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "{text}");
+            assert!(error.to_string().contains("config.toml: "), "{error}");
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn a_keymap_or_a_romaji_table_that_the_engine_cannot_follow_is_an_error() {
-        let directory = scratch("unusable");
-        let rejected = [
-            ("[keymap.functions]\njump = [\"a\"]\n", "unknown function: jump"),
-            ("[keymap.functions]\ncommit = [\"Ctrl-j\"]\n", "invalid key: Ctrl-j"),
-            ("[keymap.functions]\ncommit = \"C-j\"\n", "expected a sequence"),
-            (
-                "[keymap.functions]\ncommit = [\"C-j\"]\nenter = [\"C-j\"]\n",
-                "C-j is bound to more than one function in the same state",
-            ),
-            (
-                "[keymap.conversion_points]\nSS = \"s\"\n",
-                "too many characters in string",
-            ),
-            ("[romaji.rules]\n\"\" = \"ん\"\n", "a romaji rule has an empty input"),
-            (
-                "[romaji.rules]\nng = [\"ん\", \"g\"]\n",
-                "a string or a table with `output` and `next`",
-            ),
-            (
-                "[romaji.rules]\nng = { next = \"g\" }\n",
-                "a string or a table with `output` and `next`",
-            ),
+    fn the_rule_that_is_named_reaches_the_frontend_whole() {
+        let directory = scratch("rule");
+        let text = concat!(
+            "include = [\"default\"]\n",
+            "[romaji]\n",
+            "remove = [\"zl\"]\n",
+            "[romaji.rules]\n",
+            "\";\" = \"っ\"\n",
+            "ng = { output = \"ん\", next = \"g\" }\n",
+            "[keymap.functions]\n",
+            "hiragana_mode = [\"Henkan\"]\n",
+            "direct_mode = [\"l\", \"Muhenkan\"]\n",
+            "[keymap.conversion_points]\n",
+            "\"+\" = \";\"\n",
+        );
+        fs::write(directory.join("rules").join("mine.toml"), text).unwrap();
+        let settings = frontend(&directory, "rule = \"mine\"\n");
+        let defaults = FrontendSettings::default();
+        let keys = |name: &str| {
+            settings
+                .functions
+                .iter()
+                .find(|(function, _)| function == name)
+                .unwrap()
+        };
+        assert_eq!(keys("hiragana_mode").1, ["Henkan"]);
+        assert_eq!(keys("direct_mode").1, ["Muhenkan", "l"]);
+        assert_eq!(keys("commit").1, ["C-j"]);
+        assert_eq!(settings.functions.len(), defaults.functions.len());
+        assert_eq!(settings.conversion_points.len(), defaults.conversion_points.len() + 1);
+        assert!(settings.conversion_points.contains(&('+', ';')));
+        assert_eq!(settings.rules.len(), defaults.rules.len());
+        let rule = |input: &str| settings.rules.iter().find(|rule| rule.input == input);
+        assert_eq!(rule("zl"), None);
+        assert_eq!(rule(";").unwrap().output, "っ");
+        assert_eq!(rule("ng").unwrap().next, "g");
+        settings.config().unwrap();
+
+        fs::write(directory.join("config.toml"), "rule = \"absent\"\n").unwrap();
+        let error = Settings::load(&directory).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().contains("absent.toml: "), "{error}");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn punctuation_replaces_the_marks_that_the_rule_writes() {
+        let directory = scratch("punctuation");
+        let text = "include = [\"default\"]\n[romaji.rules]\n\"z.\" = \"。\"\n\"z,\" = \"・\"\n";
+        fs::write(directory.join("rules").join("mine.toml"), text).unwrap();
+        let rows = [
+            ("jp", ["、", "。", "。", "・"]),
+            ("en", ["，", "．", "．", "・"]),
+            ("jp_en", ["，", "。", "。", "・"]),
+            ("en_jp", ["、", "．", "．", "・"]),
         ];
-        for (text, reason) in rejected {
-            fs::write(directory.join("config.toml"), text).unwrap();
-            let error = Settings::load(&directory).unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::InvalidData, "{text}");
-            assert!(error.to_string().contains(reason), "{text}: {error}");
+        for (style, expected) in rows {
+            let config = format!("rule = \"mine\"\n[behavior]\npunctuation = \"{style}\"\n");
+            let settings = frontend(&directory, &config);
+            let output = |input: &str| {
+                let rule = settings.rules.iter().find(|rule| rule.input == input).unwrap();
+                rule.output.as_str()
+            };
+            assert_eq!([",", ".", "z.", "z,"].map(output), expected, "{style}");
         }
         fs::remove_dir_all(directory).unwrap();
     }
@@ -384,7 +529,9 @@ mod tests {
     fn a_malformed_file_is_an_error() {
         let directory = scratch("malformed");
         fs::write(directory.join("config.toml"), "[[dictionaries]]\nencoding = 1\n").unwrap();
-        assert_eq!(Settings::load(&directory).unwrap_err().kind(), ErrorKind::InvalidData);
+        let error = Settings::load(&directory).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().contains("config.toml: "), "{error}");
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -416,7 +563,7 @@ mod tests {
         let stack = settings
             .open_dictionaries(&directory, |warning| WARNINGS.lock().unwrap().push(warning))
             .0;
-        assert_eq!(texts(&stack, "かんじ"), ["感じ", "監事", "漢字", "幹事"]);
+        assert_eq!(texts(&stack, "かんじ", None), ["感じ", "監事", "漢字", "幹事"]);
         let warnings = WARNINGS.lock().unwrap();
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings[0].contains("base.utf8:2: "), "{warnings:?}");

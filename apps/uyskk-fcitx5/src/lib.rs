@@ -25,19 +25,35 @@ use session::Session;
 
 const SAVE_DELAY: Duration = Duration::from_secs(2);
 
+struct View {
+    config: Arc<Config>,
+    annotations: bool,
+    initial_mode: InputMode,
+}
+
+impl View {
+    fn new(shelf: &Shelf) -> Result<Self, String> {
+        let settings = shelf.settings();
+        Ok(Self {
+            config: Arc::new(settings.config().map_err(|error| error.to_string())?),
+            annotations: settings.candidate_annotations,
+            initial_mode: settings.initial_mode.unwrap_or(InputMode::Hiragana),
+        })
+    }
+}
+
 /// The dictionaries and the configuration that every session shares.
 #[derive(Clone)]
 pub struct OpenShelf {
     shelf: Arc<Shelf>,
-    config: Rc<RefCell<Arc<Config>>>,
+    view: Rc<RefCell<View>>,
 }
 
 impl OpenShelf {
     fn reload(&self) -> Result<(), String> {
         self.shelf.reload()?;
         self.shelf.settle();
-        let config = self.shelf.settings().config().map_err(|error| error.to_string())?;
-        *self.config.borrow_mut() = Arc::new(config);
+        *self.view.borrow_mut() = View::new(&self.shelf)?;
         Ok(())
     }
 }
@@ -94,10 +110,10 @@ fn guard_session(session: &mut Session, body: impl FnOnce(&mut Session) -> bool)
 fn open() -> Result<OpenShelf, String> {
     let directories = Directories::find().map_err(|error| error.to_string())?;
     let shelf = Shelf::open(directories, SAVE_DELAY, report);
-    let config = shelf.settings().config().map_err(|error| error.to_string())?;
+    let view = View::new(&shelf)?;
     Ok(OpenShelf {
         shelf: Arc::new(shelf),
-        config: Rc::new(RefCell::new(Arc::new(config))),
+        view: Rc::new(RefCell::new(view)),
     })
 }
 
@@ -145,7 +161,8 @@ pub unsafe extern "C" fn uyskk_shelf_free(shelf: *mut OpenShelf) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_new(shelf: *const OpenShelf) -> *mut Session {
     let shelf = unsafe { &*shelf };
-    let session = Session::new(shelf.clone(), InputMode::Hiragana);
+    let mode = shelf.view.borrow().initial_mode;
+    let session = Session::new(shelf.clone(), mode);
     Box::into_raw(Box::new(session))
 }
 

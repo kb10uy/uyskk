@@ -151,12 +151,14 @@ mod tests {
             chip_on_focus: false,
             functions: vec![("commit".to_owned(), vec!["C-j".to_owned(), "C-RET".to_owned()])],
             conversion_points: vec![('+', ';')],
-            removed_rules: vec!["zl".to_owned()],
             rules: vec![RomajiRule {
                 input: "ng".to_owned(),
                 output: "ん".to_owned(),
                 next: "g".to_owned(),
             }],
+            candidate_font: "Meiryo UI".to_owned(),
+            chip_duration: 800,
+            ..FrontendSettings::default()
         }
     }
 
@@ -292,7 +294,7 @@ mod tests {
         let defaults = shelf.settings();
         fs::write(
             directory.join("config").join("config.toml"),
-            "[candidate_list]\npage_size = 3\n",
+            "[view]\ncandidate_page_size = 3\n",
         )
         .unwrap();
         let mut input = Vec::new();

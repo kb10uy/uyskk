@@ -59,11 +59,13 @@ impl Compartment {
         }
     }
 
+    pub fn value(&self) -> Option<u32> {
+        let value = unsafe { self.compartment.GetValue() }.ok()?;
+        i32::try_from(&value).ok().map(|value| value as u32)
+    }
+
     pub fn read(&self) -> u32 {
-        unsafe { self.compartment.GetValue() }
-            .ok()
-            .and_then(|value| i32::try_from(&value).ok())
-            .unwrap_or(0) as u32
+        self.value().unwrap_or(0)
     }
 
     pub fn write(&self, client_id: u32, value: u32) -> Result<()> {

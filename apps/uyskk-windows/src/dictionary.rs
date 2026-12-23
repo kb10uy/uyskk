@@ -220,8 +220,9 @@ mod tests {
             chip_on_focus: false,
             functions: vec![("commit".to_owned(), vec!["C-j".to_owned()])],
             conversion_points: vec![('+', ';')],
-            removed_rules: vec!["zl".to_owned()],
             rules: Vec::new(),
+            candidate_font_size: 20,
+            ..FrontendSettings::default()
         }
     }
 

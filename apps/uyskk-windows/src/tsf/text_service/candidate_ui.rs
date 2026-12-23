@@ -109,8 +109,14 @@ impl TextService_Impl {
         let state = self.state.get();
         let anchor = text_anchor(cookie, context, composition);
         self.hide_chip();
-        if state.candidates.borrow().is_none() {
-            let window = CandidateWindow::new(self.factories()?)?;
+        let style = state.view.borrow().style.clone();
+        let current = state
+            .candidates
+            .borrow()
+            .as_ref()
+            .map(|window| *window.style() == style);
+        if current != Some(true) {
+            let window = CandidateWindow::new(self.factories()?, style)?;
             *state.candidates.borrow_mut() = Some(window);
         }
         if let Some(window) = state.candidates.borrow().as_ref() {

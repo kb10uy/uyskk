@@ -19,15 +19,11 @@ use windows::{
 };
 
 use super::{
-    candidates::{
-        ANNOTATION_GAP, FOOTER_HEIGHT, LABEL_WIDTH, PADDING, Page, ROW_HEIGHT, ROW_PADDING, Row, RowWidth,
-        annotation_width, window_size,
-    },
+    candidates::{ANNOTATION_GAP, PADDING, Page, ROW_PADDING, Row, RowWidth, Style, annotation_width},
     drawing::{Factories, Palette, text_width},
     popup::{Content, Popup},
 };
 
-const CANDIDATE_SIZE: f32 = 16.0;
 const ANNOTATION_SIZE: f32 = 13.0;
 const FOOTER_SIZE: f32 = 12.0;
 const LABEL_SIZE: f32 = 12.0;
@@ -42,6 +38,7 @@ struct RowLayout {
 
 struct Renderer {
     factories: Rc<Factories>,
+    style: Style,
     candidate: IDWriteTextFormat,
     annotation: IDWriteTextFormat,
     footer: IDWriteTextFormat,
@@ -49,11 +46,12 @@ struct Renderer {
 }
 
 impl Renderer {
-    fn new(factories: Rc<Factories>) -> Result<Self> {
-        let candidate = factories.text_format(CANDIDATE_SIZE)?;
-        let annotation = factories.text_format(ANNOTATION_SIZE)?;
-        let footer = factories.text_format(FOOTER_SIZE)?;
-        let label = factories.text_format(LABEL_SIZE)?;
+    fn new(factories: Rc<Factories>, style: Style) -> Result<Self> {
+        let format = |size: f32| factories.text_format_of(&style.font, size);
+        let candidate = format(style.font_size)?;
+        let annotation = format(style.scaled(ANNOTATION_SIZE))?;
+        let footer = format(style.scaled(FOOTER_SIZE))?;
+        let label = format(style.scaled(LABEL_SIZE))?;
         let trimming = DWRITE_TRIMMING {
             granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
             ..Default::default()
@@ -66,6 +64,7 @@ impl Renderer {
         }
         Ok(Self {
             factories,
+            style,
             candidate,
             annotation,
             footer,
@@ -74,14 +73,11 @@ impl Renderer {
     }
 
     fn row(&self, row: &Row) -> Result<RowLayout> {
-        let text = self
-            .factories
-            .layout(&row.text, &self.candidate, UNBOUNDED, ROW_HEIGHT)?;
+        let height = self.style.row_height();
+        let text = self.factories.layout(&row.text, &self.candidate, UNBOUNDED, height)?;
         let annotation = match &row.annotation {
             Some(annotation) => {
-                let layout = self
-                    .factories
-                    .layout(annotation, &self.annotation, UNBOUNDED, ROW_HEIGHT)?;
+                let layout = self.factories.layout(annotation, &self.annotation, UNBOUNDED, height)?;
                 let width = text_width(&layout)?;
                 Some((layout, width))
             }
@@ -96,7 +92,7 @@ impl Renderer {
 
     fn footer(&self, page: &Page, width: f32) -> Result<IDWriteTextLayout> {
         self.factories
-            .layout(&page.footer(), &self.footer, width, FOOTER_HEIGHT)
+            .layout(&page.footer(), &self.footer, width, self.style.footer_height())
     }
 
     fn measure(&self, page: &Page) -> Result<(f32, f32)> {
@@ -109,14 +105,15 @@ impl Renderer {
             });
         }
         let footer = text_width(&self.footer(page, UNBOUNDED)?)?;
-        Ok(window_size(&widths, footer, page.label_column()))
+        Ok(self.style.window_size(&widths, footer, self.style.label_column(page)))
     }
 
     fn draw(&self, target: &ID2D1RenderTarget, page: &Page, window_width: f32) -> Result<()> {
         let palette = Palette::current();
         let edge = PADDING + ROW_PADDING;
-        let label_column = page.label_column();
+        let label_column = self.style.label_column(page);
         let content = edge + label_column;
+        let row_height = self.style.row_height();
         unsafe {
             let brush = |color: &D2D1_COLOR_F| target.CreateSolidColorBrush(color, None);
             let text = brush(&palette.text)?;
@@ -134,7 +131,7 @@ impl Renderer {
                             left: PADDING,
                             top,
                             right: window_width - PADDING,
-                            bottom: top + ROW_HEIGHT,
+                            bottom: top + row_height,
                         },
                         radiusX: SELECTION_RADIUS,
                         radiusY: SELECTION_RADIUS,
@@ -147,9 +144,12 @@ impl Renderer {
                 let options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
                 if let Some(label) = row.label {
                     let mut buffer = [0; 4];
-                    let label =
-                        self.factories
-                            .layout(label.encode_utf8(&mut buffer), &self.label, LABEL_WIDTH, ROW_HEIGHT)?;
+                    let label = self.factories.layout(
+                        label.encode_utf8(&mut buffer),
+                        &self.label,
+                        self.style.label_width(),
+                        row_height,
+                    )?;
                     target.DrawTextLayout(Vector2::new(edge, top), &label, muted, Default::default());
                 }
                 target.DrawTextLayout(Vector2::new(content, top), &layout.text, primary, options);
@@ -158,7 +158,7 @@ impl Renderer {
                     let left = content + layout.text_width + ANNOTATION_GAP;
                     target.DrawTextLayout(Vector2::new(left, top), annotation, muted, options);
                 }
-                top += ROW_HEIGHT;
+                top += row_height;
             }
             let footer = self.footer(page, window_width - 2.0 * edge)?;
             target.DrawTextLayout(Vector2::new(edge, top), &footer, &secondary, Default::default());
@@ -184,11 +184,15 @@ pub struct CandidateWindow {
 }
 
 impl CandidateWindow {
-    pub fn new(factories: Rc<Factories>) -> Result<Self> {
+    pub fn new(factories: Rc<Factories>, style: Style) -> Result<Self> {
         Ok(Self {
             popup: Popup::new(factories.clone())?,
-            renderer: Rc::new(Renderer::new(factories)?),
+            renderer: Rc::new(Renderer::new(factories, style)?),
         })
+    }
+
+    pub fn style(&self) -> &Style {
+        &self.renderer.style
     }
 
     pub fn show(&self, page: Page, anchor: Option<RECT>) -> Result<()> {

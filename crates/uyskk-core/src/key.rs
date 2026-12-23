@@ -135,6 +135,36 @@ impl FromStr for KeyEvent {
     }
 }
 
+impl fmt::Display for KeyEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Modifiers { shift, ctrl, alt } = self.modifiers;
+        for (held, prefix) in [(ctrl, "C-"), (alt, "A-"), (shift, "S-")] {
+            if held {
+                f.write_str(prefix)?;
+            }
+        }
+        f.write_str(match self.key {
+            Key::Char(ch) => return write!(f, "{ch}"),
+            Key::Space => "SPC",
+            Key::Enter => "RET",
+            Key::Tab => "TAB",
+            Key::Backspace => "DEL",
+            Key::Escape => "ESC",
+            Key::Delete => "Delete",
+            Key::Left => "Left",
+            Key::Right => "Right",
+            Key::Up => "Up",
+            Key::Down => "Down",
+            Key::Home => "Home",
+            Key::End => "End",
+            Key::PageUp => "PageUp",
+            Key::PageDown => "PageDown",
+            Key::Henkan => "Henkan",
+            Key::Muhenkan => "Muhenkan",
+        })
+    }
+}
+
 pub fn parse_key_sequence(sequence: &str) -> Result<Vec<KeyEvent>, ParseKeyError> {
     sequence.split_whitespace().map(str::parse).collect()
 }
@@ -171,6 +201,40 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn keys_are_written_as_the_tokens_that_parse_to_them() {
+        let tokens = [
+            "a",
+            "A",
+            "-",
+            "あ",
+            "SPC",
+            "RET",
+            "TAB",
+            "DEL",
+            "ESC",
+            "Delete",
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+            "Henkan",
+            "Muhenkan",
+            "C-j",
+            "C--",
+            "A-x",
+            "S-TAB",
+            "C-A-S-SPC",
+        ];
+        for token in tokens {
+            assert_eq!(token.parse::<KeyEvent>().unwrap().to_string(), token);
+        }
     }
 
     #[test]

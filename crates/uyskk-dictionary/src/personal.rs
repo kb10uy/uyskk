@@ -60,6 +60,10 @@ impl PersonalDictionary {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn set_strict(&self, strict: bool) {
+        self.state().dictionary.set_strict(strict);
+    }
+
     /// Write the file if something was learned since the last save.
     ///
     /// A save on another thread is waited for, so that the file is complete afterwards.

@@ -46,14 +46,21 @@ fn types_through_fcitx_and_saves_at_exit() {
     );
     write(
         "config/uySKK/config.toml",
-        "[[dictionaries]]\npath = \"base.dic\"\n[keymap.functions]\nabbrev = [\"@\"]\n\
-         [candidate_list]\ninline = 2\npage_size = 2\n",
+        "rule = \"abbrev\"\n[[dictionaries]]\npath = \"base.dic\"\n\
+         [view]\ncandidate_inline = 2\ncandidate_page_size = 2\n",
+    );
+    write(
+        "config/uySKK/rules/abbrev.toml",
+        "include = [\"default\"]\n[keymap.functions]\nabbrev = [\"@\"]\n",
+    );
+    write(
+        "config/uySKK/rules/kana.toml",
+        "include = [\"default\"]\n[keymap.functions]\ntoggle_kana = [\"#\"]\n",
     );
     write("config/uySKK/broken.toml", "dictionaries = 1\n");
     write(
         "config/uySKK/fixed.toml",
-        "[[dictionaries]]\npath = \"base.dic\"\n[[dictionaries]]\npath = \"missing.dic\"\n\
-         [keymap.functions]\ntoggle_kana = [\"#\"]\n",
+        "rule = \"kana\"\n[[dictionaries]]\npath = \"base.dic\"\n[[dictionaries]]\npath = \"missing.dic\"\n",
     );
     // Fcitx would translate the messages of the system.
     unsafe { env::set_var("LC_ALL", "C") };

@@ -161,6 +161,8 @@ Text input goes through the romaji converter and the result is committed. A conv
 - Text input extends the reading. Characters with no romaji rule are appended as they are.
 - A conversion point after a non-empty reading starts the okurigana.
 - `NextCandidate` flushes the pending romaji and looks up the reading. With candidates the state becomes ▼. Without candidates a registration starts. If the lookup fails the state stays ▽. It does nothing while the reading is empty or an okurigana is unfinished.
+- With `commit_unique_candidate`, a lookup that finds exactly one candidate commits it at once and learns it, without ▼.
+- Kana listed in `auto_start_conversion` start the conversion when they are typed at the end of a reading that has something before them, as `skk-auto-start-henkan` does in DDSKK. `K a n j i w o` looks up `かんじ` and shows `▼漢字を`. The kana follow the candidate like an okurigana but are not part of the key, and `Cancel` returns to `▽かんじを`. It does not apply once an okurigana has started, in an abbrev reading, or with the cursor before the end.
 - `Commit` and `Enter` commit the reading as kana.
 - `ToggleKana` commits the reading in the other kana. `ToggleHalfwidthKatakana` commits it in half-width katakana. The input mode does not change.
 - `DirectMode` and `FullwidthAsciiMode` commit the reading and switch. So does `HiraganaMode` from another kana mode.
@@ -245,11 +247,11 @@ Lookup happens with the okurigana typed at that moment. Kana typed later is ordi
 - `NextPage` moves to the first candidate of the next page, or of the first page while no page is shown. It stops at the last page.
 - `PreviousPage` moves to the first candidate of the previous page. On the first page it moves to the last candidate before the list.
 - A label commits the candidate on its row with its okurigana.
-- `Cancel` returns to ▽. The okurigana joins the reading.
+- `Cancel` returns to ▽. The okurigana joins the reading, or is dropped with `delete_okuri_on_cancel`. `PreviousCandidate` at the first candidate always keeps it.
 - `Commit` and `Enter` commit the candidate with its okurigana.
 - Every commit of a candidate tells the dictionary to learn it for the key that was looked up. A failure is reported with the result and does not stop the commit. Leaving ▼ without a commit learns nothing.
 - A frontend turns learning off with `set_learning` where what is typed is private. The engine then converts as usual and tells the dictionary nothing: a commit learns nothing, a registered word is committed without being learned, and `Y` after `PurgeCandidate` forgets nothing.
-- `Backspace` commits the candidate without its last character.
+- `Backspace` commits the candidate without its last character. With `backspace_in_selection` set to `Previous` it acts as `PreviousCandidate` instead.
 - `PurgeCandidate` asks whether to delete the candidate, showing `[削除?(Y/n)]` after it. `Y` tells the dictionary to forget it and returns to ▽ with the okurigana joined. Any other key returns to ▼ and does nothing else. A candidate that another dictionary also offers comes back at the next lookup, without the place that learning gave it.
 - A mode change commits the candidate and switches.
 - `Suffix` commits the candidate and starts a suffix, as described under "Prefixes and suffixes".
@@ -340,7 +342,7 @@ pub struct Okuri<'a> {
 
 ## Configuration data
 
-`Config` holds the romaji table, the keymap, and the candidate list. All are data with built-in defaults. Loading them from files is outside the core.
+`Config` holds the romaji table, the keymap, the candidate list, and the behavior. All are data with built-in defaults. Loading them from files is outside the core. A keymap and a romaji table can also start empty and list what they hold, which is how a configuration is carried from one process to another.
 
 `set_config` replaces the configuration at any time. The state is kept and is read against the new configuration from then on, so a page of candidates can change under a selection.
 
@@ -354,7 +356,16 @@ The candidate list says how a frontend lists candidates, because labels and page
 
 Pages are fixed. The first starts at the candidate after the inline ones, whichever candidate is selected.
 
-Behavior switches will be fields of `Config` read at the transition they affect. CorvusSKK's behavior settings are the list to choose such switches from.
+The behavior is a set of switches, each read at the transition it affects. The defaults are the behavior described in this document.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `auto_start_conversion` | None | Kana that start the conversion of the reading before them |
+| `commit_unique_candidate` | Off | Commit the candidate of a lookup that finds exactly one |
+| `backspace_in_selection` | `Commit` | What `Backspace` does in ▼: `Commit` the candidate without its last character, or go to the `Previous` candidate |
+| `delete_okuri_on_cancel` | Off | Drop the okurigana when `Cancel` returns from ▼ to ▽ |
+
+CorvusSKK's behavior settings are the list to choose further switches from.
 
 ## Text positions
 

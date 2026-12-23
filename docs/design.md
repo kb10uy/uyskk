@@ -55,7 +55,8 @@ DDSKK, CorvusSKK, AquaSKK, and macSKK already record this in personal dictionari
 
 - The candidates of the blocks for the okurigana typed when conversion starts come first, then the ordinary candidates, then the candidates of the other blocks. Matching candidates move to the front and the others stay.
 - A candidate may be in a block only, so a dictionary author can write `おおk /[く/多/]/[き/大/]/` without repeating it. Other SKK implementations may not offer such a candidate.
-- A strict setting hides the candidates that are only in blocks for other okurigana.
+- `okurigana_match = "strict"` hides the candidates that are only in blocks for other okurigana, in the personal dictionary too. The blocks stay in the files, and the setting is read at every lookup.
+- `katakana_candidate = true` offers a reading without okurigana in katakana after the candidates of every dictionary, so that `▽てすと` converts to `テスト` without an entry. A reading with anything but hiragana and `ー` gets none.
 
 Lisp in existing dictionaries is not run. A candidate that reads as a Lisp call, `(` followed by a lowercase symbol that contains `-` or takes arguments, as in `(skk-current-date)`, is left out, while `(株)` and `(T_T)` stay text. `concat` strings are still decoded, and `(lua …)` calls follow the rules for Lua above.
 
@@ -168,8 +169,9 @@ Messages are frames of a four-byte length and a body of 1 MiB at most. The body 
 - Sources were added in version 7. The server reads requests of a client of an earlier version without them and leaves them out of its answers.
 - A completion request carries the reading typed so far. The answer is the readings that complete it, or an error message. It has the same one second as a lookup. An empty reading is completed by none, as in the engine, so that the request does not list the whole personal dictionary.
 - An answer that would not fit in a frame is replaced by an error message, and the connection stays.
-- A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
-- The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
+- A settings request has no fields. The answer carries what a frontend takes from the configuration: the candidate list, the keymap, the romaji table, the behavior of the engine, the input mode to start in, and the view settings of the candidate window and the mode chip. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
+- The server sends the keymap and the romaji table whole, as the rule that `config.toml` names resolves to, in the terms of a rule file: every function with its key tokens, the conversion points, and the rules. The frontend builds them from nothing, so the defaults of its engine do not matter. The server resolves the rule whenever it reads the configuration, so what it sends is what an engine can follow.
+- Until version 8 the answer carried the changes to the defaults instead. A client of an earlier version gets the same keymap, since the keys of every function replace its defaults, and the romaji table as all the rules with the inputs of the default rules that are gone. It gets none of the settings that version 8 added.
 - A frontend older than the server may not know a function or a key that the server accepted, or may refuse a key that two functions share. It logs that and keeps the configuration it has, the candidate list included.
 - A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server one load of its dictionaries at a time, however often it is asked, and gives the client nothing.
 
@@ -199,7 +201,7 @@ What goes wrong in the server is written to a log file, `server.log` in `%LOCALA
 - A dictionary that cannot be read is left out, and so is a line that cannot be parsed. Both are only logged.
 - A personal dictionary that cannot be read refuses to learn, and the frontend shows that at every commit that would have learned.
 - A malformed `config.toml` makes the server refuse every lookup and learning request with the parse error, which the frontend shows. Serving without dictionaries would offer a registration for every word, and learning would go to the default file whatever the configuration meant to name. The settings of the frontend are the defaults then.
-- A keymap or a romaji table that an engine cannot follow is malformed in the same way: an unknown function, a key token that does not parse, a key given to two functions, or a rule without an input.
+- A rule file that is missing, that includes itself, or that an engine cannot follow is malformed in the same way: an unknown function, a key token that does not parse, a key that one file gives to two functions, or a romaji rule without an input. The error names the rule file.
 
 A client asks for the settings right after the version on every connection, so the settings it holds are those of the server it talks to. The text service asks again when it is activated and whenever a context or the thread gains focus, connecting first if it is not connected. Focus requests share a 50 millisecond timeout across connection and settings retrieval, and notifications within that interval are coalesced. Explicit reloads bypass this limit. A connection is also made with the first lookup. Until the settings arrive the service uses the defaults. It applies them to the engine between keys, without resetting it.
 
@@ -244,7 +246,7 @@ The DLL registers a category only once the service supports it, so the registrat
 
 #### Keys and composition
 
-A text service runs on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. When the service is activated, the engine takes its input mode from the compartments, which is direct mode on a thread that has not used an IME yet.
+A text service runs on one thread, and TSF calls it only there. It owns one engine, which serves whichever context has the focus on that thread, so the input mode is shared by the contexts of a thread. When the service is activated, the engine takes its input mode from the compartments, which is direct mode on a thread that has not used an IME yet. On such a thread, where the keyboard has never been opened or closed, `initial_mode` selects the mode instead if the settings have arrived by then.
 
 - `OnTestKeyDown` answers with `would_consume`. `OnKeyDown` runs `process_key` and requests one edit session that carries the committed text, the new preedit, and the caret in it. The session selects the caret position inside the composition.
 - For a key that the engine says pastes, `OnKeyDown` reads the Unicode text of the clipboard and gives it to `paste` instead. The clipboard is read at no other time. A clipboard without text, or one that another program holds open, pastes nothing.
@@ -302,8 +304,8 @@ The element is tested against the thread manager of the system, with a test sink
 
 The first four candidates appear only in the preedit. From the fifth, the window lists candidates in pages of seven that start at the fifth candidate. The engine decides the page and the labels from its candidate list settings, and the window draws what the snapshot says.
 
-- Rows are 28 DIP high, with the candidate at 16 DIP and its annotation to the right at 13 DIP.
-- The window is as wide as its widest row, up to 320 DIP. Annotations that do not fit end in an ellipsis. A candidate is never cut, so a long one widens the window past the limit.
+- Rows are 28 DIP high, with the candidate at 16 DIP and its annotation to the right at 13 DIP. `candidate_font_size` sets the size of the candidate, and the rows, the annotations, the labels, and the footer grow in proportion. `candidate_font` names the font family, Yu Gothic UI by default.
+- The window is as wide as its widest row, up to `candidate_max_width`, 320 DIP by default. Annotations that do not fit end in an ellipsis, and `candidate_annotations = false` leaves them out. A candidate is never cut, so a long one widens the window past the limit.
 - Each row starts with its label at 12 DIP, shown in uppercase for letters. A candidate list without labels has no label column.
 - A footer shows the position of the selected candidate among all candidates.
 - The surface follows the light or dark setting for applications. The selected row uses the highlight colors of the system.
@@ -329,8 +331,8 @@ The mode chip appears beside the caret.
 - It shows the glyph alone, 16 DIP in a 28 DIP square, whatever the font size of the application.
 - Modes that consume keys are filled with the highlight color of the system, like the selected candidate. Direct mode is an outline on a neutral surface. The surface follows the light or dark setting for applications.
 - It sits below the left edge of the caret with a 4 DIP gap, or above when there is no room.
-- It appears on every mode change. It also appears when a context or the thread gains focus, unless `config.toml` turns that off.
-- It disappears after 1.2 seconds or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session.
+- It appears on every mode change and when a context or the thread gains focus, unless `chip_on_mode_change` or `chip_on_focus` turns that off.
+- It disappears after `chip_duration_ms`, 1.2 seconds by default, or on the next key, whichever comes first, and at once when the candidate window opens. The caret position is the text extent of the selection, read in an edit session.
 - It is not animated and passes mouse input through to the application.
 
 A notice shows the first line of a dictionary error beside the caret, after `uySKK: `, wrapped at 420 DIP. The outcome of a reload is shown the same way. It takes the place of the chip, and disappears after five seconds or on the next key. Errors are shown as the server or the OS words them.
@@ -363,7 +365,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - An addon is a subclass in C++. The classes are in `cpp/addon.cpp` and only pass keys and text on. The translation of keys, the engines, and the shelf are in Rust. The two sides call each other through a few C functions, declared in `cpp/uyskk.h`.
 - `cargo build` makes the whole addon. The build script compiles the C++ code against the Fcitx 5 that `pkg-config` finds, and the `cdylib` is the library that Fcitx loads. On other systems than Linux the crate is empty.
 - A panic is caught before it reaches C++, where it would abort Fcitx, and the session it happened in is reset.
-- Each input context has its own engine, which starts in hiragana mode and keeps its input mode while the context exists. The shelf is shared.
+- Each input context has its own engine, which starts in the mode that `initial_mode` names, hiragana without it, and keeps its input mode while the context exists. The shelf is shared.
 - An input context with the `Password` or `Sensitive` capability converts as usual and learns nothing, as with `IS_PRIVATE` on Windows. The addon reads the capabilities at every key and click. Fcitx keeps input methods away from password fields unless its setting allows them there, so this is mostly about `Sensitive`.
 - Keys are read as they come from the keyboard layout, before Fcitx normalizes them. A key with Super, Hyper, or Meta is never consumed.
 - The preedit is drawn by the application if it can, and by the input panel of Fcitx otherwise. It is discarded when the application resets the context or the focus leaves.
@@ -371,7 +373,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - The cursor of the preedit is the caret of the engine. While the list is shown it is at the start of the preedit instead, because Fcitx places the list at the cursor.
 - Clicking a row commits its candidate. The page buttons of the list and the wheel turn the page as choices of the engine, like the keys.
 - The input mode is given to Fcitx as the label of the input method, with the glyphs of the mode chip.
-  - On every change of the mode Fcitx shows the label beside the caret for a second or until the next key, unless its setting for showing the input method on a switch is off. Showing it on focus is a setting of Fcitx too, so `mode_chip.on_focus` has no effect.
+  - On every change of the mode Fcitx shows the label beside the caret for a second or until the next key, unless its setting for showing the input method on a switch is off. Showing it on focus is a setting of Fcitx too, so the chip settings have no effect. Of the view settings only the candidate list and `candidate_annotations` apply, since the font and the width belong to the theme of Fcitx.
   - The tray shows the icon of uySKK by default and the label if text icons are preferred in the settings of the classic user interface of Fcitx.
   - The menu of the tray has an entry with the current mode, which opens the five modes. Selecting one discards the preedit.
 - Fcitx asks its addons to save when it exits. The addon saves the personal dictionary then, without the usual delay.
@@ -394,6 +396,7 @@ On Windows the configuration directory is `%APPDATA%\uySKK\`, in the roaming app
 | Path relative to the configuration directory | Purpose |
 | --- | --- |
 | `config.toml` | Basic settings, including the dictionaries |
+| `rules/<name>.toml` | Typing rules: a keymap and a romaji table |
 | `init.lua` | Lua extension initialization |
 | `lua/` | User-defined Lua modules |
 
@@ -412,21 +415,54 @@ path = "C:/dictionaries/SKK-JISYO.L"
 encoding = "euc-jp"
 ```
 
-The candidate list and the mode chip are settings of the frontend. The values below are the defaults, and the fields of the candidate list are those of the engine.
+`[behavior]` holds what the engine and the dictionaries do, and `[view]` what a frontend shows. The values below are the defaults, and every key can be left out. [core.md](core.md) describes the switches of the engine.
 
 ```toml
-[candidate_list]
-inline = 4
-page_size = 7
-labels = ["asdfjkl", "1234567"]
+[behavior]
+# initial_mode = "hiragana"
+auto_start_conversion = []
+commit_unique_candidate = false
+backspace_in_selection = "commit"
+delete_okuri_on_cancel = false
+okurigana_match = "precede"
+katakana_candidate = false
+learning = true
+punctuation = "jp"
 
-[mode_chip]
-on_focus = true
+[view]
+candidate_inline = 4
+candidate_page_size = 7
+candidate_labels = ["asdfjkl", "1234567"]
+# candidate_font = "Yu Gothic UI"
+candidate_font_size = 16
+candidate_max_width = 320
+candidate_annotations = true
+chip_on_focus = true
+chip_on_mode_change = true
+chip_duration_ms = 1200
 ```
 
-The keymap and the romaji table are settings of the engine, and `config.toml` holds only what differs from the defaults. [core.md](core.md) lists the functions with their default keys and describes the key tokens and the rules.
+- `initial_mode` is the input mode that an engine starts in: `hiragana`, `katakana`, `halfwidth_katakana`, `fullwidth_ascii`, or `direct`. Without it a frontend uses its own, direct on Windows and hiragana in Fcitx 5. On Windows it applies when the service is activated on a thread whose keyboard has never been opened or closed, since the compartments say the mode otherwise.
+- `auto_start_conversion` lists kana such as `"を"` and `"、"` that start the conversion of the reading before them. `backspace_in_selection` is `commit` or `previous`.
+- `okurigana_match` is `precede` or `strict`, and `katakana_candidate` adds a candidate, as [Dictionaries](#dictionaries) describes.
+- `learning = false` leaves the personal dictionary as it is. It is still read, so what was learned before keeps its place.
+- `punctuation` says what the rules that write `、` and `。` write: `jp` for `、。`, `en` for `，．`, `jp_en` for `，。`, and `en_jp` for `、．`. It applies to the romaji table that the rule resolves to, whatever keys write the marks.
+- `candidate_inline`, `candidate_page_size`, and `candidate_labels` are the candidate list of the engine. The other view settings are for the candidate window and the mode chip of the Windows frontend.
+- An unknown key is ignored, and so are the tables `[keymap]`, `[romaji]`, `[candidate_list]`, and `[mode_chip]` that `config.toml` had before the rule files.
+
+#### Typing rules
+
+A typing rule is a keymap and a romaji table in one file, as in libskk, because a layout such as AZIK changes both. `rule` in `config.toml` names the file `rules/<name>.toml` in the configuration directory.
 
 ```toml
+rule = "azik"
+```
+
+Without `rule`, or with `rule = "default"`, the rule is the one built into the engine. `default` is never read from a file. [core.md](core.md) lists the functions with their default keys and describes the key tokens and the romaji rules.
+
+```toml
+include = ["default"]
+
 [keymap.functions]
 next_candidate = ["SPC", "TAB"]
 hiragana_mode = ["Henkan"]
@@ -435,15 +471,7 @@ purge_candidate = []
 
 [keymap.conversion_points]
 "+" = ";"
-```
 
-- A function that is named gets exactly the keys listed, in place of its default keys, and none if the list is empty. A function that is not named keeps its defaults.
-- A key listed for a function is taken from the functions that have it by default and apply in a conversion state that it does too. Listing one key for two functions is an error unless they apply in different states, as [core.md](core.md) describes.
-- `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
-- `sticky_shift` has no default key either, since `;` belongs to some romaji tables. A romaji rule that continues the pending romaji takes the key first.
-- A conversion point is added to the defaults. The key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take a default one away, and a key that is also bound to a function runs the function where it applies.
-
-```toml
 [romaji]
 remove = ["zh", "zj", "zk", "zl"]
 
@@ -453,8 +481,14 @@ la = "ぁ"
 ng = { output = "ん", next = "g" }
 ```
 
-- A rule is added to the default table, or replaces the default rule with the same input. Its value is the output, or a table with the output and the romaji that stays pending after it.
-- `remove` lists the inputs of default rules to drop, and naming one that does not exist does nothing. Rules are added after the removal.
+- `include` lists the rules that the file builds on, applied in order before the file itself. A rule that includes nothing starts with no keys and no romaji rules, so a rule that only adjusts the defaults includes `default`. A rule that includes itself, directly or through another, is an error.
+- A function that is named gets exactly the keys listed, in place of the keys it had, and none if the list is empty. A function that is not named keeps its keys.
+- A key listed for a function is taken from the functions that had it and apply in a conversion state that it does too. Listing one key for two functions in one file is an error unless they apply in different states, as [core.md](core.md) describes.
+- `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
+- `sticky_shift` has no default key either, since `;` belongs to some romaji tables. A romaji rule that continues the pending romaji takes the key first.
+- A conversion point is added to those included. The key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take one away, and a key that is also bound to a function runs the function where it applies.
+- A romaji rule is added to the table, or replaces the rule with the same input. Its value is the output, or a table with the output and the romaji that stays pending after it.
+- `remove` lists the inputs of rules to drop, and naming one that does not exist does nothing. Rules are added after the removal.
 - A key that a rule starts with still runs its function when nothing is pending, so `la` above needs `l` taken away from `direct_mode`.
 
 On Windows the server reads `config.toml`. The DLL does not read files, because it also runs in sandboxed applications, and gets its settings from the server.

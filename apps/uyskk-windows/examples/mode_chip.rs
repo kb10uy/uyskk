@@ -23,7 +23,7 @@ fn main() -> windows::core::Result<()> {
         right: 202,
         bottom: 224,
     };
-    chip.show(mode, caret)?;
+    chip.show(mode, caret, 1200)?;
 
     let mut message = MSG::default();
     unsafe {

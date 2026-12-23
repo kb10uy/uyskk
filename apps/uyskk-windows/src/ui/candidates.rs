@@ -1,15 +1,79 @@
 use uyskk_core::Candidates;
 
 pub const PADDING: f32 = 4.0;
-pub const ROW_HEIGHT: f32 = 28.0;
 pub const ROW_PADDING: f32 = 8.0;
 pub const ANNOTATION_GAP: f32 = 12.0;
-pub const LABEL_WIDTH: f32 = 12.0;
 pub const LABEL_GAP: f32 = 8.0;
-pub const FOOTER_HEIGHT: f32 = 22.0;
-pub const MAX_WIDTH: f32 = 320.0;
 
+const FONT_SIZE: f32 = 16.0;
+const ROW_HEIGHT: f32 = 28.0;
+const LABEL_WIDTH: f32 = 12.0;
+const FOOTER_HEIGHT: f32 = 22.0;
+const MAX_WIDTH: f32 = 320.0;
 const CHROME_WIDTH: f32 = 2.0 * (PADDING + ROW_PADDING);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Style {
+    pub font: String,
+    pub font_size: f32,
+    pub max_width: f32,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            font: String::new(),
+            font_size: FONT_SIZE,
+            max_width: MAX_WIDTH,
+        }
+    }
+}
+
+impl Style {
+    pub fn new(font: &str, font_size: u32, max_width: u32) -> Self {
+        Self {
+            font: font.to_owned(),
+            font_size: font_size.max(1) as f32,
+            max_width: max_width as f32,
+        }
+    }
+
+    pub fn scaled(&self, length: f32) -> f32 {
+        length * self.font_size / FONT_SIZE
+    }
+
+    pub fn row_height(&self) -> f32 {
+        self.scaled(ROW_HEIGHT)
+    }
+
+    pub fn label_width(&self) -> f32 {
+        self.scaled(LABEL_WIDTH)
+    }
+
+    pub fn footer_height(&self) -> f32 {
+        self.scaled(FOOTER_HEIGHT)
+    }
+
+    pub fn label_column(&self, page: &Page) -> f32 {
+        if page.rows.iter().any(|row| row.label.is_some()) {
+            self.label_width() + LABEL_GAP
+        } else {
+            0.0
+        }
+    }
+
+    pub fn window_size(&self, rows: &[RowWidth], footer: f32, label_column: f32) -> (f32, f32) {
+        let chrome = CHROME_WIDTH + label_column;
+        let widest = |width: fn(&RowWidth) -> f32| rows.iter().map(width).fold(0.0, f32::max);
+        let annotated = widest(|row| row.text + row.annotation.map_or(0.0, |width| ANNOTATION_GAP + width));
+        let content = annotated
+            .min(self.max_width - chrome)
+            .max(widest(|row| row.text))
+            .max(footer - label_column);
+        let height = 2.0 * PADDING + rows.len() as f32 * self.row_height() + self.footer_height();
+        (content + chrome, height)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -27,7 +91,7 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(candidates: &Candidates<'_>) -> Option<Self> {
+    pub fn new(candidates: &Candidates<'_>, annotations: bool) -> Option<Self> {
         let range = candidates.page.clone()?;
         let mut labels = candidates.labels.chars();
         let rows = range
@@ -36,7 +100,7 @@ impl Page {
             .map(|(index, candidate)| Row {
                 label: labels.next().map(|label| label.to_ascii_uppercase()),
                 text: candidate.text.clone(),
-                annotation: candidate.annotation.clone(),
+                annotation: candidate.annotation.clone().filter(|_| annotations),
                 selected: index == candidates.selected,
             })
             .collect();
@@ -50,32 +114,12 @@ impl Page {
     pub fn footer(&self) -> String {
         format!("{} / {}", self.position, self.total)
     }
-
-    pub fn label_column(&self) -> f32 {
-        if self.rows.iter().any(|row| row.label.is_some()) {
-            LABEL_WIDTH + LABEL_GAP
-        } else {
-            0.0
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowWidth {
     pub text: f32,
     pub annotation: Option<f32>,
-}
-
-pub fn window_size(rows: &[RowWidth], footer: f32, label_column: f32) -> (f32, f32) {
-    let chrome = CHROME_WIDTH + label_column;
-    let widest = |width: fn(&RowWidth) -> f32| rows.iter().map(width).fold(0.0, f32::max);
-    let annotated = widest(|row| row.text + row.annotation.map_or(0.0, |width| ANNOTATION_GAP + width));
-    let content = annotated
-        .min(MAX_WIDTH - chrome)
-        .max(widest(|row| row.text))
-        .max(footer - label_column);
-    let height = 2.0 * PADDING + rows.len() as f32 * ROW_HEIGHT + FOOTER_HEIGHT;
-    (content + chrome, height)
 }
 
 pub fn annotation_width(window_width: f32, text: f32, label_column: f32) -> f32 {
@@ -93,12 +137,17 @@ mod tests {
     }
 
     fn page_with(items: &[Candidate], selected: usize, labels: &str) -> Option<Page> {
-        Page::new(&Candidates {
+        let candidates = Candidates {
             items,
             selected,
             page: CandidateList::default().page(selected, items.len()),
             labels,
-        })
+        };
+        Page::new(&candidates, true)
+    }
+
+    fn window_size(rows: &[RowWidth], footer: f32, label_column: f32) -> (f32, f32) {
+        Style::default().window_size(rows, footer, label_column)
     }
 
     fn page(items: &[Candidate], selected: usize) -> Option<Page> {
@@ -144,6 +193,16 @@ mod tests {
         assert_eq!(selected, [false, true]);
         assert_eq!(page.rows[0].annotation, None);
         assert_eq!(page.rows[1].annotation.as_deref(), Some("note"));
+
+        let candidates = Candidates {
+            items: &items,
+            selected: 5,
+            page: CandidateList::default().page(5, items.len()),
+            labels: "",
+        };
+        let bare = Page::new(&candidates, false).unwrap();
+        assert_eq!(bare.rows[1].annotation, None);
+        assert_eq!(bare.rows[1].text, "5");
     }
 
     #[test]
@@ -153,11 +212,27 @@ mod tests {
 
         let full = page_with(&items, 12, "asdfjkl").unwrap();
         assert_eq!(labels(&full), "ASDFJKL");
-        assert_eq!(full.label_column(), LABEL_WIDTH + LABEL_GAP);
+        assert_eq!(Style::default().label_column(&full), LABEL_WIDTH + LABEL_GAP);
 
         assert_eq!(labels(&page_with(&items, 19, "1234567").unwrap()), "12");
         assert_eq!(labels(&page_with(&items, 4, "as").unwrap()), "AS");
-        assert_eq!(page(&items, 4).unwrap().label_column(), 0.0);
+        assert_eq!(Style::default().label_column(&page(&items, 4).unwrap()), 0.0);
+    }
+
+    #[test]
+    fn a_style_scales_the_rows_with_its_font_and_sets_the_widest_annotated_row() {
+        let style = Style::new("Meiryo UI", 24, 200);
+        assert_eq!((style.row_height(), style.footer_height()), (42.0, 33.0));
+        let labelled = page_with(&items(20), 12, "asdfjkl").unwrap();
+        assert_eq!(style.label_column(&labelled), 18.0 + LABEL_GAP);
+        let (width, height) = style.window_size(&[row(40.0, Some(1000.0))], 20.0, 0.0);
+        assert_eq!((width, height), (200.0, 2.0 * PADDING + 42.0 + 33.0));
+        assert_eq!(
+            style.window_size(&[row(500.0, None)], 20.0, 0.0).0,
+            500.0 + CHROME_WIDTH
+        );
+        assert_eq!(Style::new("", 0, 0).font_size, 1.0);
+        assert_eq!(Style::new("", 16, 320), Style::default());
     }
 
     fn row(text: f32, annotation: Option<f32>) -> RowWidth {

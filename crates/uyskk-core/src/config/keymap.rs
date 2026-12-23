@@ -40,6 +40,72 @@ const COMPOSING: u8 = 2;
 const SELECTING: u8 = 4;
 
 impl Function {
+    pub const ALL: [Self; 29] = [
+        Self::ToggleKana,
+        Self::ToggleHalfwidthKatakana,
+        Self::HiraganaMode,
+        Self::DirectMode,
+        Self::FullwidthAsciiMode,
+        Self::Commit,
+        Self::Enter,
+        Self::Cancel,
+        Self::Backspace,
+        Self::NextCandidate,
+        Self::PreviousCandidate,
+        Self::NextRow,
+        Self::PreviousRow,
+        Self::NextPage,
+        Self::PreviousPage,
+        Self::PurgeCandidate,
+        Self::Paste,
+        Self::Abbrev,
+        Self::Complete,
+        Self::NextCompletion,
+        Self::PreviousCompletion,
+        Self::CursorBackward,
+        Self::CursorForward,
+        Self::CursorStart,
+        Self::CursorEnd,
+        Self::Prefix,
+        Self::Suffix,
+        Self::StartReading,
+        Self::StickyShift,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ToggleKana => "toggle_kana",
+            Self::ToggleHalfwidthKatakana => "toggle_halfwidth_katakana",
+            Self::HiraganaMode => "hiragana_mode",
+            Self::DirectMode => "direct_mode",
+            Self::FullwidthAsciiMode => "fullwidth_ascii_mode",
+            Self::Commit => "commit",
+            Self::Enter => "enter",
+            Self::Cancel => "cancel",
+            Self::Backspace => "backspace",
+            Self::NextCandidate => "next_candidate",
+            Self::PreviousCandidate => "previous_candidate",
+            Self::NextRow => "next_row",
+            Self::PreviousRow => "previous_row",
+            Self::NextPage => "next_page",
+            Self::PreviousPage => "previous_page",
+            Self::PurgeCandidate => "purge_candidate",
+            Self::Paste => "paste",
+            Self::Abbrev => "abbrev",
+            Self::Complete => "complete",
+            Self::NextCompletion => "next_completion",
+            Self::PreviousCompletion => "previous_completion",
+            Self::CursorBackward => "cursor_backward",
+            Self::CursorForward => "cursor_forward",
+            Self::CursorStart => "cursor_start",
+            Self::CursorEnd => "cursor_end",
+            Self::Prefix => "prefix",
+            Self::Suffix => "suffix",
+            Self::StartReading => "start_reading",
+            Self::StickyShift => "sticky_shift",
+        }
+    }
+
     fn states(self) -> u8 {
         match self {
             Self::ToggleKana
@@ -98,38 +164,10 @@ impl FromStr for Function {
     type Err = ParseFunctionError;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Ok(match name {
-            "toggle_kana" => Self::ToggleKana,
-            "toggle_halfwidth_katakana" => Self::ToggleHalfwidthKatakana,
-            "hiragana_mode" => Self::HiraganaMode,
-            "direct_mode" => Self::DirectMode,
-            "fullwidth_ascii_mode" => Self::FullwidthAsciiMode,
-            "commit" => Self::Commit,
-            "enter" => Self::Enter,
-            "cancel" => Self::Cancel,
-            "backspace" => Self::Backspace,
-            "next_candidate" => Self::NextCandidate,
-            "previous_candidate" => Self::PreviousCandidate,
-            "next_row" => Self::NextRow,
-            "previous_row" => Self::PreviousRow,
-            "next_page" => Self::NextPage,
-            "previous_page" => Self::PreviousPage,
-            "purge_candidate" => Self::PurgeCandidate,
-            "paste" => Self::Paste,
-            "abbrev" => Self::Abbrev,
-            "complete" => Self::Complete,
-            "next_completion" => Self::NextCompletion,
-            "previous_completion" => Self::PreviousCompletion,
-            "cursor_backward" => Self::CursorBackward,
-            "cursor_forward" => Self::CursorForward,
-            "cursor_start" => Self::CursorStart,
-            "cursor_end" => Self::CursorEnd,
-            "prefix" => Self::Prefix,
-            "suffix" => Self::Suffix,
-            "start_reading" => Self::StartReading,
-            "sticky_shift" => Self::StickyShift,
-            _ => return Err(ParseFunctionError(name.to_owned())),
-        })
+        Self::ALL
+            .into_iter()
+            .find(|function| function.name() == name)
+            .ok_or_else(|| ParseFunctionError(name.to_owned()))
     }
 }
 
@@ -140,6 +178,13 @@ pub struct Keymap {
 }
 
 impl Keymap {
+    pub fn empty() -> Self {
+        Self {
+            functions: HashMap::new(),
+            conversion_points: HashMap::new(),
+        }
+    }
+
     /// Bind a key to a function, taking it from the functions that overlap with it.
     pub fn bind(&mut self, key: KeyEvent, function: Function) {
         let functions = self.functions.entry(key).or_default();
@@ -164,6 +209,18 @@ impl Keymap {
 
     pub fn conversion_point(&self, key: char) -> Option<char> {
         self.conversion_points.get(&key).copied()
+    }
+
+    pub fn keys(&self, function: Function) -> impl Iterator<Item = KeyEvent> {
+        let bound = self
+            .functions
+            .iter()
+            .filter(move |(_, functions)| functions.contains(&function));
+        bound.map(|(key, _)| *key)
+    }
+
+    pub fn conversion_points(&self) -> impl Iterator<Item = (char, char)> {
+        self.conversion_points.iter().map(|(key, romaji)| (*key, *romaji))
     }
 }
 
@@ -211,10 +268,8 @@ impl Default for Keymap {
         let conversion_points = ('A'..='Z')
             .filter(|ch| !matches!(ch, 'L' | 'Q' | 'X'))
             .map(|ch| (ch, ch.to_ascii_lowercase()));
-        let mut keymap = Self {
-            functions: HashMap::new(),
-            conversion_points: conversion_points.collect(),
-        };
+        let mut keymap = Self::empty();
+        keymap.conversion_points.extend(conversion_points);
         for (key, function) in functions {
             keymap.bind(key, function);
         }
@@ -290,6 +345,34 @@ mod tests {
         assert_eq!(keymap.functions(&KeyEvent::new(Key::Escape)), []);
         assert_eq!(keymap.functions(&KeyEvent::ctrl(Key::Char('j'))), [Function::Commit]);
         assert_eq!(keymap.functions(&KeyEvent::new(Key::Left)), [Function::CursorBackward]);
+    }
+
+    #[test]
+    fn a_keymap_lists_what_it_binds() {
+        let keymap = Keymap::default();
+        let mut keys: Vec<KeyEvent> = keymap.keys(Function::Cancel).collect();
+        keys.sort_by_key(|key| key.to_string());
+        assert_eq!(keys, [KeyEvent::ctrl(Key::Char('g')), KeyEvent::new(Key::Escape)]);
+        assert_eq!(keymap.keys(Function::HiraganaMode).count(), 0);
+        assert_eq!(keymap.conversion_points().count(), 23);
+        assert!(keymap.conversion_points().any(|point| point == ('K', 'k')));
+
+        let empty = Keymap::empty();
+        assert_eq!(empty.functions(&KeyEvent::new(Key::Space)), []);
+        assert_eq!(empty.conversion_point('K'), None);
+        assert!(
+            Function::ALL
+                .into_iter()
+                .all(|function| empty.keys(function).count() == 0)
+        );
+    }
+
+    #[test]
+    fn every_function_is_listed_once_under_its_name() {
+        for (index, function) in Function::ALL.into_iter().enumerate() {
+            assert_eq!(function.name().parse(), Ok(function));
+            assert_eq!(Function::ALL.iter().position(|other| *other == function), Some(index));
+        }
     }
 
     #[test]

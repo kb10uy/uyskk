@@ -81,6 +81,10 @@ impl Learner {
     pub fn save(&self) -> io::Result<()> {
         self.dictionary.save().map(|_| ())
     }
+
+    pub fn set_strict(&self, strict: bool) {
+        self.dictionary.set_strict(strict);
+    }
 }
 
 fn save_wait(elapsed: Duration, delay: Duration) -> Option<Duration> {
@@ -134,6 +138,18 @@ impl Dictionary for Learner {
 
     fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
         self.dictionary.complete(prefix)
+    }
+}
+
+pub struct ReadOnly(pub Arc<dyn Dictionary + Send + Sync>);
+
+impl Dictionary for ReadOnly {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        self.0.lookup(key)
+    }
+
+    fn complete(&self, prefix: &str) -> Result<Vec<String>, DictionaryError> {
+        self.0.complete(prefix)
     }
 }
 

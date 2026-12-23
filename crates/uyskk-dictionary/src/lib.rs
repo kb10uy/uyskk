@@ -1,10 +1,12 @@
 mod decode;
+mod katakana;
 mod numeric;
 mod parse;
 mod personal;
 
 use std::{collections::HashMap, fmt, fs, io, path::Path};
 
+pub use katakana::Katakana;
 pub use numeric::Numeric;
 use parse::Entry;
 pub use personal::PersonalDictionary;
@@ -20,6 +22,7 @@ pub trait Code: Send + Sync {
 pub struct SkkDictionary {
     entries: HashMap<String, Entry>,
     code: Option<Box<dyn Code>>,
+    strict: bool,
 }
 
 impl SkkDictionary {
@@ -51,6 +54,10 @@ impl SkkDictionary {
     /// Run the `(lua …)` calls of the entries with this code, which are left out without it.
     pub fn set_code(&mut self, code: impl Code + 'static) {
         self.code = Some(Box::new(code));
+    }
+
+    pub fn set_strict(&mut self, strict: bool) {
+        self.strict = strict;
     }
 
     fn evaluate(&self, candidate: &Candidate, key: &LookupKey<'_>) -> Vec<Candidate> {
@@ -173,7 +180,8 @@ impl Dictionary for SkkDictionary {
                 .filter(move |(kana, _)| key.okuri.is_some_and(|okuri| okuri.kana == kana) == typed)
                 .flat_map(|(_, candidates)| candidates)
         };
-        let candidates = blocks(true).chain(&entry.candidates).chain(blocks(false));
+        let others = blocks(false).filter(|_| !self.strict);
+        let candidates = blocks(true).chain(&entry.candidates).chain(others);
         Ok(merge(candidates.flat_map(|candidate| self.evaluate(candidate, key))))
     }
 }
@@ -318,6 +326,17 @@ mod tests {
     fn texts(dictionary: &impl Dictionary, key: &LookupKey<'_>) -> Vec<String> {
         let candidates = dictionary.lookup(key).unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
+    }
+
+    #[test]
+    fn a_strict_dictionary_hides_what_is_only_in_the_blocks_for_other_okurigana() {
+        let text = "おおk /大/多/[く/多/]/[き/大/巨/]/";
+        let mut dictionary = SkkDictionary::parse(text, |_, e| panic!("{e}"));
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "く")))), ["多", "大", "巨"]);
+        dictionary.set_strict(true);
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "く")))), ["多", "大"]);
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "き")))), ["大", "巨", "多"]);
+        assert_eq!(texts(&dictionary, &key("おお", Some(('k', "け")))), ["大", "多"]);
     }
 
     #[test]

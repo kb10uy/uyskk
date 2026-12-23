@@ -1,4 +1,5 @@
 mod learning;
+mod rule;
 mod settings;
 
 use std::{
@@ -15,9 +16,9 @@ use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_dictionary::{DictionaryStack, Numeric};
 use uyskk_protocol::FrontendSettings;
 
-use learning::{Learner, Loading, Refusing, Unavailable};
+use learning::{Learner, Loading, ReadOnly, Refusing, Unavailable};
 pub use settings::Directories;
-use settings::Settings;
+use settings::{OkuriganaMatch, Settings};
 
 // Resolve aliases even before the first save creates the file.
 fn personal_key(path: &Path) -> PathBuf {
@@ -109,7 +110,7 @@ impl Shelf {
             personal: Mutex::default(),
             shared: Arc::new(Shared {
                 served: RwLock::new(Served {
-                    settings: Settings::default().frontend(),
+                    settings: FrontendSettings::default(),
                     dictionaries: Arc::clone(&refusing),
                     unread: Mutex::default(),
                 }),
@@ -153,21 +154,28 @@ impl Shelf {
 
     pub fn reload(&self) -> Result<(), String> {
         let mut personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
-        let settings = Settings::load(&self.directories.config).map_err(|error| {
-            let reason = format!("{}: {error}", self.directories.config.join("config.toml").display());
+        let (settings, frontend) = Settings::load(&self.directories.config).map_err(|error| {
+            let reason = error.to_string();
             (self.warn)(reason.clone());
             reason
         })?;
         let path = settings.personal_path(&self.directories);
         let key = personal_key(&path);
-        let learner: Arc<dyn Dictionary + Send + Sync> = match personal.get(&key) {
-            Some(learner) => learner.clone(),
-            None => match learning::open_personal(&path, self.save_delay, self.warn) {
-                Ok(learner) => personal.entry(key).or_insert(Arc::new(learner)).clone(),
-                Err(reason) => Arc::new(Unavailable(reason)),
-            },
+        let opened = match personal.get(&key) {
+            Some(learner) => Ok(Arc::clone(learner)),
+            None => learning::open_personal(&path, self.save_delay, self.warn)
+                .map(|learner| Arc::clone(personal.entry(key).or_insert(Arc::new(learner)))),
         };
-        let frontend = settings.frontend();
+        let mut learner: Arc<dyn Dictionary + Send + Sync> = match opened {
+            Ok(learner) => {
+                learner.set_strict(settings.behavior.okurigana_match == OkuriganaMatch::Strict);
+                learner
+            }
+            Err(reason) => Arc::new(Unavailable(reason)),
+        };
+        if !settings.behavior.learning {
+            learner = Arc::new(ReadOnly(learner));
+        }
         let job = Job { settings, learner };
         let mut queue = self.shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
         if queue.loading {
@@ -328,13 +336,13 @@ mod tests {
         fs::write(directory.join("config").join("second.dic"), "かんじ /幹事/\n").unwrap();
         configure(&directory, "[[dictionaries]]\npath = \"first.dic\"\n");
         let shelf = open(&directory, |warning| panic!("{warning}"));
-        assert_eq!(shelf.settings(), Settings::default().frontend());
+        assert_eq!(shelf.settings(), FrontendSettings::default());
         shelf.learn(&key("とうろく"), &Candidate::new("登録")).unwrap();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
 
         configure(
             &directory,
-            "[[dictionaries]]\npath = \"second.dic\"\n[candidate_list]\npage_size = 3\n",
+            "[[dictionaries]]\npath = \"second.dic\"\n[view]\ncandidate_page_size = 3\n",
         );
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
         shelf.reload().unwrap();
@@ -390,13 +398,19 @@ mod tests {
         fs::write(directory.join("config").join("base.dic"), "かんじ /漢字/\n").unwrap();
         configure(
             &directory,
-            "[[dictionaries]]\npath = \"base.dic\"\n[mode_chip]\non_focus = false\n",
+            "[[dictionaries]]\npath = \"base.dic\"\n[view]\nchip_on_focus = false\n",
         );
         let shelf = open(&directory, |_| {});
-        configure(&directory, "[keymap.functions]\nfly = [\"a\"]\n");
+        fs::create_dir_all(directory.join("config").join("rules")).unwrap();
+        fs::write(
+            directory.join("config").join("rules").join("broken.toml"),
+            "[keymap.functions]\nfly = [\"a\"]\n",
+        )
+        .unwrap();
+        configure(&directory, "rule = \"broken\"\n");
         let reason = shelf.reload().unwrap_err();
         assert!(
-            reason.contains("config.toml") && reason.contains("unknown function: fly"),
+            reason.contains("broken.toml: ") && reason.contains("unknown function: fly"),
             "{reason}"
         );
         assert!(!shelf.settings().chip_on_focus);
@@ -420,7 +434,7 @@ mod tests {
                 .to_string(),
             refused
         );
-        assert_eq!(shelf.settings(), Settings::default().frontend());
+        assert_eq!(shelf.settings(), FrontendSettings::default());
 
         configure(&directory, "[[dictionaries]]\npath = \"base.dic\"\n");
         shelf.reload().unwrap();
@@ -478,6 +492,62 @@ mod tests {
         shelf.reload().unwrap();
         shelf.settle();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_shelf_that_is_set_not_to_learn_keeps_its_personal_dictionary_as_it_is() {
+        let directory = scratch("readonly");
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        shelf.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        configure(&directory, "[behavior]\nlearning = false\n");
+        shelf.reload().unwrap();
+        shelf.settle();
+        shelf.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
+        shelf.forget(&key("かんじ"), &Candidate::new("漢字")).unwrap();
+        assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+        assert_eq!(shelf.complete("かん").unwrap(), ["かんじ"]);
+        configure(&directory, "");
+        shelf.reload().unwrap();
+        shelf.settle();
+        shelf.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
+        assert_eq!(texts(&shelf, "かんじ"), ["感じ", "漢字"]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_personal_dictionary_follows_the_behavior_of_the_dictionaries() {
+        let directory = scratch("personal-behavior");
+        let learned = |shelf: &Shelf, kana: &'static str| {
+            let okuri = Some(uyskk_core::Okuri { consonant: 'k', kana });
+            let candidates = shelf.lookup(&LookupKey { stem: "おお", okuri }).unwrap();
+            candidates
+                .into_iter()
+                .map(|candidate| candidate.text)
+                .collect::<Vec<_>>()
+        };
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        for (kana, text) in [("く", "多"), ("き", "大")] {
+            let okuri = Some(uyskk_core::Okuri { consonant: 'k', kana });
+            let key = LookupKey { stem: "おお", okuri };
+            shelf.learn(&key, &Candidate::new(text)).unwrap();
+        }
+        assert_eq!(learned(&shelf, "く"), ["多", "大"]);
+        assert_eq!(texts(&shelf, "てすと"), [""; 0]);
+        configure(
+            &directory,
+            "[behavior]\nokurigana_match = \"strict\"\nkatakana_candidate = true\n",
+        );
+        shelf.reload().unwrap();
+        shelf.settle();
+        assert_eq!(learned(&shelf, "け"), ["大", "多"]);
+        assert_eq!(texts(&shelf, "てすと"), ["テスト"]);
+        shelf.learn(&key("てすと"), &Candidate::new("テスト")).unwrap();
+        configure(&directory, "");
+        shelf.reload().unwrap();
+        shelf.settle();
+        assert_eq!(texts(&shelf, "てすと"), ["テスト"]);
+        assert_eq!(texts(&shelf, "ほげ"), [""; 0]);
         fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -8,6 +8,7 @@ use std::{
 };
 
 use uyskk_core::{Choice, Config, Engine, InputMode, ProcessResult};
+use uyskk_protocol::FrontendSettings;
 use windows::{
     Win32::{
         Foundation::{E_UNEXPECTED, LPARAM, RECT, WPARAM},
@@ -46,7 +47,7 @@ use super::{
 };
 use crate::ui::{
     candidate_window::CandidateWindow,
-    candidates::Page,
+    candidates::{Page, Style},
     chip::ModeChip,
     drawing::Factories,
     notice::{self, Notice},
@@ -72,11 +73,37 @@ use edit_session::Edit;
 #[cfg(test)]
 use edit_session::Session;
 
+struct View {
+    chip_on_focus: bool,
+    chip_on_mode_change: bool,
+    chip_duration: u32,
+    initial_mode: Option<InputMode>,
+    annotations: bool,
+    style: Style,
+}
+
+impl View {
+    fn new(settings: &FrontendSettings) -> Self {
+        Self {
+            chip_on_focus: settings.chip_on_focus,
+            chip_on_mode_change: settings.chip_on_mode_change,
+            chip_duration: settings.chip_duration,
+            initial_mode: settings.initial_mode,
+            annotations: settings.candidate_annotations,
+            style: Style::new(
+                &settings.candidate_font,
+                settings.candidate_font_size,
+                settings.candidate_max_width,
+            ),
+        }
+    }
+}
+
 struct State {
     activation: RefCell<Option<Activation>>,
     engine: RefCell<Engine>,
     dictionary: Arc<ServerDictionary>,
-    chip_on_focus: Cell<bool>,
+    view: RefCell<View>,
     allowed_context: RefCell<Option<ITfContext>>,
     learning: Cell<bool>,
     input: RefCell<Rc<Input>>,
@@ -114,7 +141,7 @@ impl TextService {
                 activation: RefCell::new(None),
                 engine: RefCell::new(engine),
                 dictionary,
-                chip_on_focus: Cell::new(true),
+                view: RefCell::new(View::new(&FrontendSettings::default())),
                 allowed_context: RefCell::new(None),
                 learning: Cell::new(true),
                 input: RefCell::default(),
@@ -134,7 +161,7 @@ impl TextService_Impl {
     fn adopt_settings(&self, engine: &mut Engine) {
         let state = self.state.get();
         if let Some(settings) = state.dictionary.take_settings() {
-            state.chip_on_focus.set(settings.chip_on_focus);
+            state.view.replace(View::new(&settings));
             match settings.config() {
                 Ok(config) => engine.set_config(Arc::new(config)),
                 Err(error) => log(&format!("applying the settings failed: {error}")),
@@ -148,7 +175,7 @@ impl TextService_Impl {
         if let Ok(mut engine) = state.engine.try_borrow_mut() {
             self.adopt_settings(&mut engine);
         }
-        state.chip_on_focus.get()
+        state.view.borrow().chip_on_focus
     }
 
     pub fn reload(&self) {
@@ -219,7 +246,8 @@ impl TextService_Impl {
         if let Ok(Some(indicator)) = self.activation(|activation| activation.indicator.clone()) {
             indicator.refresh();
         }
-        self.request_inspection(context, true);
+        let chip = self.state.get().view.borrow().chip_on_mode_change;
+        self.request_inspection(context, chip);
     }
 
     fn accepts_keys(&self, context: Option<&ITfContext>) -> bool {
@@ -258,6 +286,7 @@ impl TextService_Impl {
         engine.set_learning(self.state.get().learning.get());
         let result = operate(&mut engine);
         self.adopt_settings(&mut engine);
+        let annotations = self.state.get().view.borrow().annotations;
         let snapshot = engine.snapshot();
         let mode = snapshot.mode;
         let preedit = snapshot.preedit.to_string();
@@ -265,7 +294,10 @@ impl TextService_Impl {
             committed: result.committed.encode_utf16().collect(),
             caret: preedit[..snapshot.preedit.cursor()].encode_utf16().count(),
             preedit: preedit.encode_utf16().collect(),
-            page: snapshot.candidates.as_ref().and_then(Page::new),
+            page: snapshot
+                .candidates
+                .as_ref()
+                .and_then(|candidates| Page::new(candidates, annotations)),
             notice: result.error.as_ref().map(|error| notice::text(&error.to_string())),
         };
         drop(engine);
@@ -322,7 +354,7 @@ impl TextService_Impl {
             *state.chip.borrow_mut() = Some(chip);
         }
         match state.chip.borrow().as_ref() {
-            Some(chip) => chip.show(self.mode(), caret),
+            Some(chip) => chip.show(self.mode(), caret, state.view.borrow().chip_duration),
             None => Ok(()),
         }
     }
@@ -738,7 +770,7 @@ mod tests {
         for key in parse_key_sequence("K o u SPC SPC SPC SPC SPC").unwrap() {
             engine.process_key(&key);
         }
-        let page = Page::new(engine.snapshot().candidates.as_ref().unwrap()).unwrap();
+        let page = Page::new(engine.snapshot().candidates.as_ref().unwrap(), true).unwrap();
         *service.state.get().engine.borrow_mut() = engine;
         assert!(!service.announce(&field.context, &page));
         let mut elements = [None];

@@ -91,6 +91,19 @@ fn prefixes(input: &str) -> impl Iterator<Item = String> {
 }
 
 impl RomajiTable {
+    pub fn empty() -> Self {
+        Self {
+            rules: HashMap::new(),
+            prefixes: HashSet::new(),
+        }
+    }
+
+    pub fn rules(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.rules
+            .iter()
+            .map(|(input, rule)| (input.as_str(), rule.output.as_str(), rule.next.as_str()))
+    }
+
     pub fn insert(&mut self, input: &str, output: &str, next: &str) {
         self.prefixes.extend(prefixes(input));
         self.rules.insert(
@@ -141,10 +154,7 @@ impl RomajiTable {
 
 impl Default for RomajiTable {
     fn default() -> Self {
-        let mut table = Self {
-            rules: HashMap::new(),
-            prefixes: HashSet::new(),
-        };
+        let mut table = Self::empty();
         for (consonants, row) in ROWS {
             for (vowel, kana) in VOWELS.iter().zip(row) {
                 if !kana.is_empty() {
@@ -272,6 +282,20 @@ mod tests {
         assert_eq!(convert(&table, "dango"), ("だんご".to_owned(), String::new()));
         assert_eq!(convert(&table, "nga"), ("んが".to_owned(), String::new()));
         assert_eq!(convert(&table, "na"), ("な".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn a_table_lists_its_rules() {
+        let table = RomajiTable::default();
+        assert!(table.rules().any(|rule| rule == ("kk", "っ", "k")));
+        assert!(table.rules().any(|rule| rule == ("ka", "か", "")));
+        let mut copy = RomajiTable::empty();
+        assert_eq!(convert(&copy, "ka"), ("ka".to_owned(), String::new()));
+        for (input, output, next) in table.rules() {
+            copy.insert(input, output, next);
+        }
+        assert_eq!(copy.rules().count(), table.rules().count());
+        assert_eq!(convert(&copy, "gakkou"), ("がっこう".to_owned(), String::new()));
     }
 
     #[test]

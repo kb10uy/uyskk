@@ -25,7 +25,6 @@ const SIZE: f32 = 28.0;
 const GLYPH_SIZE: f32 = 16.0;
 const OUTLINE_RADIUS: f32 = 4.0;
 const OUTLINE_WIDTH: f32 = 1.0;
-const DURATION_MILLISECONDS: u32 = 1200;
 
 struct Glyph {
     layout: IDWriteTextLayout,
@@ -82,7 +81,7 @@ impl ModeChip {
         })
     }
 
-    pub fn show(&self, mode: InputMode, anchor: RECT) -> Result<()> {
+    pub fn show(&self, mode: InputMode, anchor: RECT, milliseconds: u32) -> Result<()> {
         let glyph = Glyph {
             layout: self
                 .factories
@@ -90,7 +89,7 @@ impl ModeChip {
             filled: mode::consumes_keys(mode),
         };
         self.popup.show(Box::new(glyph), (SIZE, SIZE), Some(anchor))?;
-        self.popup.hide_after(DURATION_MILLISECONDS);
+        self.popup.hide_after(milliseconds);
         Ok(())
     }
 

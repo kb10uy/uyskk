@@ -40,11 +40,27 @@ impl Default for CandidateList {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SelectionBackspace {
+    #[default]
+    Commit,
+    Previous,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Behavior {
+    pub auto_start_conversion: Vec<String>,
+    pub commit_unique_candidate: bool,
+    pub backspace_in_selection: SelectionBackspace,
+    pub delete_okuri_on_cancel: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     pub romaji: RomajiTable,
     pub keymap: Keymap,
     pub candidate_list: CandidateList,
+    pub behavior: Behavior,
 }
 
 #[cfg(test)]
