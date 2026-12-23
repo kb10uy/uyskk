@@ -167,7 +167,7 @@ Messages are frames of a four-byte length and a body. The body is a one-byte kin
 - A settings request has no fields. The answer carries what a frontend takes from `config.toml`: the candidate list, whether the mode chip appears on focus, and the changes to the keymap and the romaji table. A later setting adds a field and a protocol version, and the server leaves the field out when it answers a client of an earlier version.
 - The server sends the keymap and the romaji table as the changes that `config.toml` makes, in the terms of that file: function names, key tokens, and rules. The frontend applies them to the defaults of its engine. The server builds the same configuration whenever it reads `config.toml`, only to find out whether an engine can follow it.
 - A frontend older than the server may not know a function or a key that the server accepted, or may refuse a key that two functions share. It logs that and keeps the configuration it has, the candidate list included.
-- A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server a reading of its files and gives the client nothing.
+- A reload request has no fields. The server reads `config.toml` again and answers that it is done, or with the reason why it could not. Any client can send one. That costs the server one load of its dictionaries at a time, however often it is asked, and gives the client nothing.
 
 A lookup runs on the UI thread of the application, so its wait is bounded.
 
@@ -181,11 +181,12 @@ The server binds the pipe before it reads anything, so a second server exits at 
 
 The server reads the configuration when it starts and when a client asks it to.
 
-- Reading it again works as the start does. The new settings are answered from then on, and the dictionaries are replaced by ones that are loading, so lookups wait again until they are loaded.
+- The new settings are answered from then on. The dictionaries are loaded on another thread and take the place of the ones before them once they are loaded. Lookups and learning are answered from the old ones until then and do not wait, so a reading does not hold up typing in any application.
 - The personal dictionary is not read again. It stays as it is in memory, with what it has not saved yet, and goes on top of the new dictionaries. A file that was edited by hand is overwritten by the next save, as before.
-- When the configuration names another personal dictionary, that one is opened and learns from then on. The one before it keeps what it learned and still saves it. A personal dictionary that could not be read is tried again.
-- A `config.toml` that is malformed when it is read again changes nothing. The server answers with the reason and keeps the settings and the dictionaries it has. If it started with a malformed one, it keeps refusing until a reading succeeds.
-- Readings happen one at a time, so the last one to start is the one that stays.
+- When the configuration names another personal dictionary, that one is opened and learns once the new dictionaries answer. The one before it keeps what it learned and still saves it. A personal dictionary that could not be read is tried again.
+- A `config.toml` that is malformed when it is read again changes nothing. The server answers with the reason and keeps the settings and the dictionaries it has. If it started with a malformed one, it keeps refusing until the dictionaries of a reading that succeeded are loaded.
+- One load runs at a time. A reading that arrives during a load has its dictionaries loaded after it, and only the latest of those that arrive is loaded, so the last one to be read is the one that stays.
+- A load that panics leaves dictionaries that refuse every request with that reason, like a malformed `config.toml`, until the next reading.
 
 What goes wrong in the server is written to a log file, `server.log` in `%LOCALAPPDATA%\uySKK\` on Windows and in `$XDG_CACHE_HOME/uySKK/` elsewhere, and to standard error. A development build writes `server-dev.log`. Each start keeps the log of the start before it as `server.old.log` and begins a new one. Lines have no timestamp, so the modification times of the files are the only times recorded.
 
@@ -372,7 +373,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
   - The error of a lookup or of learning. A malformed `config.toml` shows this way too, since it makes every lookup fail.
   - A dictionary that could not be read when the configuration was read. It is shown once, when a conversion shows a candidate or starts a registration, because typing would dismiss it at once.
   - The outcome of a reload.
-- The menu of the input modes has the reload of the configuration below them. The dictionaries are replaced for all input contexts, and each engine takes the new keymap, romaji table, and candidate list with its next key. A page that is shown stays as it is until then, so that a click selects the row that was drawn.
+- The menu of the input modes has the reload of the configuration below them. The dictionaries are replaced for all input contexts, and the addon waits for them to be loaded, so the next key converts with them. Each engine takes the new keymap, romaji table, and candidate list with its next key. A page that is shown stays as it is until then, so that a click selects the row that was drawn.
 - For a key that the engine says pastes, the addon takes the latest text from the clipboard addon of Fcitx, which follows the clipboard of the desktop. Without that addon nothing is pasted.
 - Warnings and errors also go to standard error. A line of a dictionary that cannot be parsed and a personal dictionary that cannot be saved are only reported there.
 

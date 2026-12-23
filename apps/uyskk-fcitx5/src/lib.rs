@@ -35,6 +35,7 @@ pub struct OpenShelf {
 impl OpenShelf {
     fn reload(&self) -> Result<(), String> {
         self.shelf.reload()?;
+        self.shelf.settle();
         let config = self.shelf.settings().config().map_err(|error| error.to_string())?;
         *self.config.borrow_mut() = Arc::new(config);
         Ok(())

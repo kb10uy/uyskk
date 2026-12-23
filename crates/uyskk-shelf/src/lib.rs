@@ -3,8 +3,10 @@ mod settings;
 
 use std::{
     collections::HashMap,
+    mem,
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, Condvar, Mutex, PoisonError, RwLock},
     thread,
     time::Duration,
 };
@@ -35,7 +37,58 @@ fn personal_key(path: &Path) -> PathBuf {
 struct Served {
     settings: FrontendSettings,
     dictionaries: Arc<Loading>,
-    unread: Arc<Mutex<Vec<String>>>,
+    unread: Mutex<Vec<String>>,
+}
+
+struct Job {
+    settings: Settings,
+    learner: Arc<dyn Dictionary + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Queue {
+    loading: bool,
+    next: Option<Job>,
+}
+
+struct Shared {
+    served: RwLock<Served>,
+    queue: Mutex<Queue>,
+    settled: Condvar,
+}
+
+impl Shared {
+    fn load(&self, mut job: Job, directory: &Path, warn: fn(String)) {
+        loop {
+            let opened = panic::catch_unwind(AssertUnwindSafe(|| job.settings.open_dictionaries(directory, warn)));
+            let (mut dictionaries, unread) = opened.unwrap_or_else(|_| {
+                let reason = "the dictionaries could not be loaded".to_owned();
+                warn(reason.clone());
+                let mut refusing = DictionaryStack::default();
+                refusing.push(Refusing(reason));
+                (refusing, Vec::new())
+            });
+            dictionaries.push(job.learner);
+            let mut served = self.served.write().unwrap_or_else(PoisonError::into_inner);
+            let replaced = served
+                .dictionaries
+                .finish(dictionaries)
+                .err()
+                .map(|dictionaries| mem::replace(&mut served.dictionaries, Arc::new(Loading::from(dictionaries))));
+            served.unread = Mutex::new(unread);
+            drop(served);
+            drop(replaced);
+            let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+            match queue.next.take() {
+                Some(next) => job = next,
+                None => {
+                    queue.loading = false;
+                    self.settled.notify_all();
+                    return;
+                }
+            }
+        }
+    }
 }
 
 pub struct Shelf {
@@ -43,7 +96,7 @@ pub struct Shelf {
     save_delay: Duration,
     warn: fn(String),
     personal: Mutex<HashMap<PathBuf, Arc<Learner>>>,
-    served: RwLock<Served>,
+    shared: Arc<Shared>,
 }
 
 impl Shelf {
@@ -54,34 +107,48 @@ impl Shelf {
             save_delay,
             warn,
             personal: Mutex::default(),
-            served: RwLock::new(Served {
-                settings: Settings::default().frontend(),
-                dictionaries: Arc::clone(&refusing),
-                unread: Arc::default(),
+            shared: Arc::new(Shared {
+                served: RwLock::new(Served {
+                    settings: Settings::default().frontend(),
+                    dictionaries: Arc::clone(&refusing),
+                    unread: Mutex::default(),
+                }),
+                queue: Mutex::default(),
+                settled: Condvar::new(),
             }),
         };
         if let Err(reason) = shelf.reload() {
             let mut dictionaries = DictionaryStack::default();
             dictionaries.push(Refusing(reason));
-            refusing.finish(dictionaries);
+            let _ = refusing.finish(dictionaries);
         }
         shelf
     }
 
     fn dictionaries(&self) -> Arc<Loading> {
-        let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
+        let served = self.shared.served.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&served.dictionaries)
     }
 
     pub fn settings(&self) -> FrontendSettings {
-        let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
+        let served = self.shared.served.read().unwrap_or_else(PoisonError::into_inner);
         served.settings.clone()
     }
 
     /// Take the reason why a dictionary was left out, one for each. They are known once a lookup has been answered.
     pub fn take_unread(&self) -> Option<String> {
-        let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
+        let served = self.shared.served.read().unwrap_or_else(PoisonError::into_inner);
         served.unread.lock().unwrap_or_else(PoisonError::into_inner).pop()
+    }
+
+    pub fn settle(&self) {
+        let queue = self.shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.shared
+                .settled
+                .wait_while(queue, |queue| queue.loading)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 
     pub fn reload(&self) -> Result<(), String> {
@@ -100,21 +167,26 @@ impl Shelf {
                 Err(reason) => Arc::new(Unavailable(reason)),
             },
         };
-        let loading = Arc::new(Loading::default());
-        let unread = Arc::new(Mutex::default());
-        *self.served.write().unwrap_or_else(PoisonError::into_inner) = Served {
-            settings: settings.frontend(),
-            dictionaries: Arc::clone(&loading),
-            unread: Arc::clone(&unread),
-        };
-        let directory = self.directories.config.clone();
-        let warn = self.warn;
-        thread::spawn(move || {
-            let (mut dictionaries, reasons) = settings.open_dictionaries(&directory, warn);
-            *unread.lock().unwrap_or_else(PoisonError::into_inner) = reasons;
-            dictionaries.push(learner);
-            loading.finish(dictionaries);
-        });
+        let frontend = settings.frontend();
+        let job = Job { settings, learner };
+        let mut queue = self.shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if queue.loading {
+            queue.next = Some(job);
+        } else {
+            let shared = Arc::clone(&self.shared);
+            let directory = self.directories.config.clone();
+            let warn = self.warn;
+            thread::Builder::new()
+                .spawn(move || shared.load(job, &directory, warn))
+                .map_err(|error| format!("the dictionaries cannot be loaded: {error}"))?;
+            queue.loading = true;
+        }
+        drop(queue);
+        self.shared
+            .served
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .settings = frontend;
         Ok(())
     }
 
@@ -267,9 +339,29 @@ mod tests {
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
         shelf.reload().unwrap();
         assert_eq!(shelf.settings().page_size, 3);
+        shelf.settle();
         assert_eq!(texts(&shelf, "かんじ"), ["幹事"]);
         assert_eq!(texts(&shelf, "とうろく"), ["登録"]);
         assert!(!directory.join("data").join(PERSONAL).exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn lookups_are_answered_while_the_configuration_is_read_again_and_again() {
+        let directory = scratch("again");
+        fs::write(directory.join("config").join("first.dic"), "かんじ /漢字/\n").unwrap();
+        fs::write(directory.join("config").join("second.dic"), "かんじ /幹事/\n").unwrap();
+        configure(&directory, "[[dictionaries]]\npath = \"first.dic\"\n");
+        let shelf = open(&directory, |warning| panic!("{warning}"));
+        assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
+        for name in ["second", "first"].into_iter().cycle().take(41) {
+            configure(&directory, &format!("[[dictionaries]]\npath = \"{name}.dic\"\n"));
+            shelf.reload().unwrap();
+            let answered = texts(&shelf, "かんじ");
+            assert!(answered == ["漢字"] || answered == ["幹事"], "{answered:?}");
+        }
+        shelf.settle();
+        assert_eq!(texts(&shelf, "かんじ"), ["幹事"]);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -287,6 +379,7 @@ mod tests {
             assert!(shelf.take_unread().unwrap().contains("missing.dic: "));
             assert_eq!(shelf.take_unread(), None);
             shelf.reload().unwrap();
+            shelf.settle();
         }
         fs::remove_dir_all(directory).unwrap();
     }
@@ -331,6 +424,7 @@ mod tests {
 
         configure(&directory, "[[dictionaries]]\npath = \"base.dic\"\n");
         shelf.reload().unwrap();
+        shelf.settle();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
         shelf.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
         fs::remove_dir_all(directory).unwrap();
@@ -351,6 +445,7 @@ mod tests {
 
         fs::write(&path, "かんじ /感じ/\n").unwrap();
         shelf.reload().unwrap();
+        shelf.settle();
         shelf.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字", "感じ"]);
         fs::remove_dir_all(directory).unwrap();
@@ -376,10 +471,12 @@ mod tests {
         shelf.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
         configure(&directory, "[personal_dictionary]\npath = \"other.dic\"\n");
         shelf.reload().unwrap();
+        shelf.settle();
         assert_eq!(texts(&shelf, "かんじ"), [""; 0]);
         shelf.learn(&key("かんじ"), &Candidate::new("感じ")).unwrap();
         fs::remove_file(directory.join("config").join("config.toml")).unwrap();
         shelf.reload().unwrap();
+        shelf.settle();
         assert_eq!(texts(&shelf, "かんじ"), ["漢字"]);
         fs::remove_dir_all(directory).unwrap();
     }

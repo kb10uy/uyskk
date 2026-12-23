@@ -34,8 +34,14 @@ pub fn open_personal(path: &Path, save_delay: Duration, warn: fn(String)) -> Res
 pub struct Loading(OnceLock<DictionaryStack>);
 
 impl Loading {
-    pub fn finish(&self, dictionaries: DictionaryStack) {
-        let _ = self.0.set(dictionaries);
+    pub fn finish(&self, dictionaries: DictionaryStack) -> Result<(), DictionaryStack> {
+        self.0.set(dictionaries)
+    }
+}
+
+impl From<DictionaryStack> for Loading {
+    fn from(dictionaries: DictionaryStack) -> Self {
+        Self(OnceLock::from(dictionaries))
     }
 }
 
@@ -279,8 +285,10 @@ mod tests {
         let mut dictionaries = DictionaryStack::default();
         dictionaries.push(PersonalDictionary::default());
         dictionaries.learn(&key("かんじ"), &Candidate::new("漢字")).unwrap();
-        loading.finish(dictionaries);
+        assert!(loading.finish(dictionaries).is_ok());
         assert_eq!(asked.join().unwrap(), ["漢字"]);
+        assert!(loading.finish(DictionaryStack::default()).is_err());
+        assert_eq!(texts(&*loading, "かんじ"), ["漢字"]);
     }
 
     #[test]
