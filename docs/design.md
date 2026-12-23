@@ -49,15 +49,15 @@ Learning and registration write to one personal dictionary, which has the highes
 - Learning stores only the text of a candidate. Its annotation keeps coming from the other dictionaries when a lookup merges them, so it cannot go stale here.
 - The file is a UTF-8 SKK dictionary with the usual headers for entries with and without okurigana, so other SKK implementations can read it. A candidate that contains `/` or `;` is written as a `concat` string.
 
-The process that owns the dictionaries keeps the personal dictionary in memory and rewrites the whole file two seconds after the last change.
+The process that owns the dictionaries keeps the personal dictionary in memory and rewrites the whole file two seconds after the last change or ten seconds after the first pending change, whichever comes first.
 
 - It writes a temporary file and replaces the dictionary with it, so a stop in between leaves either the old content or the new one.
-- A process that is stopped loses at most those two seconds. There is no request to stop it and it does not watch for the end of the session.
+- Stopping the process can lose changes since the last successful save. There is no request to stop it and it does not watch for the end of the session.
 - When it starts, it keeps the content it found as a backup beside the file, one generation.
 - If the file exists but cannot be read, nothing is learned and the file is left alone.
 - Edits made by hand while the process runs are overwritten. Lines that cannot be parsed are reported and dropped at the next save.
 
-An append-only log would lose nothing, but it needs compaction and the two seconds are not worth it.
+An append-only log would lose nothing, but it needs compaction and the extra complexity is not worth it.
 
 ## Proposed implementation
 
@@ -169,7 +169,7 @@ Every COM method catches panics, because unwinding out of one aborts the applica
 
 - It builds the DLL and the server as the user who runs it, and then runs itself elevated for the rest, which asks once.
 - The files go to `uySKK` under the program files folder. The registration is for the machine, so the files do not belong in the folder of one user, and sandboxed applications can already read there.
-- A DLL in place is renamed before the new one is copied, as in development. A server in place is stopped, since a DLL of a newer protocol version gives up on an older server. What it learned in its last two seconds can be lost.
+- A DLL in place is renamed before the new one is copied, as in development. A server in place is stopped, since a DLL of a newer protocol version gives up on an older server. What it learned since its last save can be lost.
 - The server is named in the `Run` key of the machine, so every user gets one at logon. The unelevated part of the script starts it for the user who installs, since one started from the elevated part would run elevated.
 - A release server has no console, so the log file is where its reports are found.
 - With `-Uninstall` the script unregisters the DLL, removes the `Run` entry, stops the server, and deletes the files, leaving those that running applications still hold. It does not touch the configuration or the personal dictionary.

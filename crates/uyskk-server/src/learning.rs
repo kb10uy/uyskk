@@ -6,7 +6,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
@@ -69,6 +69,11 @@ impl Learner {
     }
 }
 
+fn save_wait(elapsed: Duration, delay: Duration) -> Option<Duration> {
+    let remaining = delay.saturating_mul(5).saturating_sub(elapsed);
+    (!remaining.is_zero()).then_some(delay.min(remaining))
+}
+
 fn save_when_quiet(
     dictionary: &PersonalDictionary,
     changes: &Receiver<()>,
@@ -76,7 +81,12 @@ fn save_when_quiet(
     report: impl Fn(io::Error),
 ) {
     while changes.recv().is_ok() {
-        while changes.recv_timeout(delay).is_ok() {}
+        let started = Instant::now();
+        while let Some(wait) = save_wait(started.elapsed(), delay) {
+            if changes.recv_timeout(wait).is_err() {
+                break;
+            }
+        }
         if let Err(error) = dictionary.save() {
             report(error);
         }
@@ -170,6 +180,14 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn continuous_typing_cannot_postpone_a_save_indefinitely() {
+        let delay = Duration::from_secs(2);
+        assert_eq!(save_wait(Duration::ZERO, delay), Some(delay));
+        assert_eq!(save_wait(Duration::from_secs(9), delay), Some(Duration::from_secs(1)));
+        assert_eq!(save_wait(Duration::from_secs(10), delay), None);
     }
 
     #[test]
