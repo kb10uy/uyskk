@@ -40,10 +40,14 @@ fn types_through_fcitx_and_saves_at_exit() {
         "data/fcitx5/inputmethod/uyskk-test.conf",
         &fill(include_str!("../data/inputmethod.conf")),
     );
-    write("config/uySKK/base.dic", "かんじ /漢字/感じ/\n");
+    write(
+        "config/uySKK/base.dic",
+        "かんじ /漢字/感じ/\nかき /火気/花器/夏季;夏/牡蠣/下記/\n",
+    );
     write(
         "config/uySKK/config.toml",
-        "[[dictionaries]]\npath = \"base.dic\"\n[keymap.functions]\nabbrev = [\"@\"]\n",
+        "[[dictionaries]]\npath = \"base.dic\"\n[keymap.functions]\nabbrev = [\"@\"]\n\
+         [candidate_list]\ninline = 2\npage_size = 2\n",
     );
     for (name, path) in [
         ("XDG_CONFIG_HOME", "config"),
@@ -54,7 +58,10 @@ fn types_through_fcitx_and_saves_at_exit() {
     }
 
     let keys = CString::new(
-        "k a K a n j i space space Control+j F1 Control+a at a reset l a Control+j a K a n j i space Return",
+        "k a K a n j i space space Control+j F1 Control+a at a reset l a Control+j a K a n j i space Return \
+         K a k i space space space next previous previous Down s \
+         K a k i space space space space next next click:0 \
+         K a k i space space space X click:0 n Control+g reset",
     )
     .unwrap();
     let mut buffer = vec![0; 1 << 16];
@@ -64,32 +71,67 @@ fn types_through_fcitx_and_saves_at_exit() {
     assert_eq!(
         answer.lines().collect::<Vec<_>>(),
         [
-            "k|1||k",
-            "a|1|か|",
-            "K|1|か|▽k",
-            "a|1|か|▽か",
-            "n|1|か|▽かn",
-            "j|1|か|▽かんj",
-            "i|1|か|▽かんじ",
-            "space|1|か|▼漢字",
-            "space|1|か|▼感じ",
-            "Control+j|1|か感じ|",
-            "F1|0|か感じ|",
-            "Control+a|0|か感じ|",
-            "at|1|か感じ|▽",
-            "a|1|か感じ|▽a",
-            "reset|1|か感じ|",
-            "l|1|か感じ|",
-            "a|0|か感じ|",
-            "Control+j|1|か感じ|",
-            "a|1|か感じあ|",
-            "K|1|か感じあ|▽k",
-            "a|1|か感じあ|▽か",
-            "n|1|か感じあ|▽かn",
-            "j|1|か感じあ|▽かんj",
-            "i|1|か感じあ|▽かんじ",
-            "space|1|か感じあ|▼感じ",
-            "Return|1|か感じあ感じ|",
+            "k|1||k|",
+            "a|1|か||",
+            "K|1|か|▽k|",
+            "a|1|か|▽か|",
+            "n|1|か|▽かn|",
+            "j|1|か|▽かんj|",
+            "i|1|か|▽かんじ|",
+            "space|1|か|▼漢字|",
+            "space|1|か|▼感じ|",
+            "Control+j|1|か感じ||",
+            "F1|0|か感じ||",
+            "Control+a|0|か感じ||",
+            "at|1|か感じ|▽|",
+            "a|1|か感じ|▽a|",
+            "reset|1|か感じ||",
+            "l|1|か感じ||",
+            "a|0|か感じ||",
+            "Control+j|1|か感じ||",
+            "a|1|か感じあ||",
+            "K|1|か感じあ|▽k|",
+            "a|1|か感じあ|▽か|",
+            "n|1|か感じあ|▽かn|",
+            "j|1|か感じあ|▽かんj|",
+            "i|1|か感じあ|▽かんじ|",
+            "space|1|か感じあ|▼感じ|",
+            "Return|1|か感じあ感じ||",
+            "K|1|か感じあ感じ|▽k|",
+            "a|1|か感じあ感じ|▽か|",
+            "k|1|か感じあ感じ|▽かk|",
+            "i|1|か感じあ感じ|▽かき|",
+            "space|1|か感じあ感じ|▼火気|",
+            "space|1|か感じあ感じ|▼花器|",
+            "space|1|か感じあ感じ|▼夏季|[A. 夏季:夏] S. 牡蠣 (3 / 5)",
+            "next|1|か感じあ感じ|▼下記|[A. 下記] (5 / 5)",
+            "previous|1|か感じあ感じ|▼夏季|[A. 夏季:夏] S. 牡蠣 (3 / 5)",
+            "previous|1|か感じあ感じ|▼夏季|[A. 夏季:夏] S. 牡蠣 (3 / 5)",
+            "Down|1|か感じあ感じ|▼牡蠣|A. 夏季:夏 [S. 牡蠣] (4 / 5)",
+            "s|1|か感じあ感じ牡蠣||",
+            "K|1|か感じあ感じ牡蠣|▽k|",
+            "a|1|か感じあ感じ牡蠣|▽か|",
+            "k|1|か感じあ感じ牡蠣|▽かk|",
+            "i|1|か感じあ感じ牡蠣|▽かき|",
+            "space|1|か感じあ感じ牡蠣|▼牡蠣|",
+            "space|1|か感じあ感じ牡蠣|▼火気|",
+            "space|1|か感じあ感じ牡蠣|▼花器|[A. 花器] S. 夏季:夏 (3 / 5)",
+            "space|1|か感じあ感じ牡蠣|▼下記|[A. 下記] (5 / 5)",
+            "next|1|か感じあ感じ牡蠣|▼下記|[A. 下記] (5 / 5)",
+            "next|1|か感じあ感じ牡蠣|▼下記|[A. 下記] (5 / 5)",
+            "click:0|1|か感じあ感じ牡蠣下記||",
+            "K|1|か感じあ感じ牡蠣下記|▽k|",
+            "a|1|か感じあ感じ牡蠣下記|▽か|",
+            "k|1|か感じあ感じ牡蠣下記|▽かk|",
+            "i|1|か感じあ感じ牡蠣下記|▽かき|",
+            "space|1|か感じあ感じ牡蠣下記|▼下記|",
+            "space|1|か感じあ感じ牡蠣下記|▼牡蠣|",
+            "space|1|か感じあ感じ牡蠣下記|▼火気|[A. 火気] S. 花器 (3 / 5)",
+            "X|1|か感じあ感じ牡蠣下記|▼火気[削除?(Y/n)]|[A. 火気] S. 花器 (3 / 5)",
+            "click:0|1|か感じあ感じ牡蠣下記|▼火気[削除?(Y/n)]|[A. 火気] S. 花器 (3 / 5)",
+            "n|1|か感じあ感じ牡蠣下記|▼火気|[A. 火気] S. 花器 (3 / 5)",
+            "Control+g|1|か感じあ感じ牡蠣下記|▽かき|",
+            "reset|1|か感じあ感じ牡蠣下記||",
         ]
     );
     // Nothing waited for the delayed save, so this is the one at exit.

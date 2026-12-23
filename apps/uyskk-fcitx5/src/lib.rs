@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use uyskk_core::{Config, InputMode};
+use uyskk_core::{Choice, Config, InputMode};
 use uyskk_shelf::{Directories, Shelf};
 
 use session::Session;
@@ -41,6 +41,22 @@ impl From<&str> for Text {
     }
 }
 
+#[repr(C)]
+pub struct PageView {
+    count: usize,
+    selected: usize,
+    has_previous: bool,
+    has_next: bool,
+    position: Text,
+}
+
+#[repr(C)]
+pub struct RowView {
+    label: Text,
+    text: Text,
+    annotation: Text,
+}
+
 // Fcitx keeps standard error in the journal of the session.
 fn report(message: String) {
     eprintln!("uySKK: {message}");
@@ -49,6 +65,14 @@ fn report(message: String) {
 // A panic that reached C++ would abort Fcitx.
 fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     panic::catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
+}
+
+// A session that panicked may be left halfway through a transition.
+fn guard_session(session: &mut Session, body: impl FnOnce(&mut Session) -> bool) -> bool {
+    guard(None, || Some(body(session))).unwrap_or_else(|| {
+        session.reset();
+        false
+    })
 }
 
 fn open() -> Result<OpenShelf, String> {
@@ -124,14 +148,30 @@ pub unsafe extern "C" fn uyskk_session_free(session: *mut Session) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_key(session: *mut Session, sym: u32, unicode: u32, states: u32) -> bool {
     let session = unsafe { &mut *session };
-    let processed = guard(None, || {
-        let consumed = key::translate(sym, unicode, states).is_some_and(|key| session.process_key(&key));
-        Some(consumed)
-    });
-    processed.unwrap_or_else(|| {
-        session.reset();
-        false
+    guard_session(session, |session| {
+        key::translate(sym, unicode, states).is_some_and(|key| session.process_key(&key))
     })
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_select(session: *mut Session, row: usize) -> bool {
+    guard_session(unsafe { &mut *session }, |session| session.select(row))
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_turn_page(session: *mut Session, forward: bool) -> bool {
+    let choice = if forward {
+        Choice::NextPage
+    } else {
+        Choice::PreviousPage
+    };
+    guard_session(unsafe { &mut *session }, |session| session.choose(choice))
 }
 
 /// # Safety
@@ -157,4 +197,41 @@ pub unsafe extern "C" fn uyskk_session_committed(session: *const Session) -> Tex
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uyskk_session_preedit(session: *const Session) -> Text {
     unsafe { &*session }.preedit().into()
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_page(session: *const Session) -> PageView {
+    match unsafe { &*session }.page() {
+        Some(page) => PageView {
+            count: page.rows.len(),
+            selected: page.selected,
+            has_previous: page.has_previous,
+            has_next: page.has_next,
+            position: page.position.as_str().into(),
+        },
+        None => PageView {
+            count: 0,
+            selected: 0,
+            has_previous: false,
+            has_next: false,
+            position: "".into(),
+        },
+    }
+}
+
+/// # Safety
+///
+/// `session` comes from `uyskk_session_new` and has not been freed, and its page has the row.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uyskk_session_row(session: *const Session, row: usize) -> RowView {
+    let row = unsafe { &*session }.page().and_then(|page| page.rows.get(row));
+    let text = |text: fn(&session::Row) -> &String| row.map_or("", |row| text(row).as_str()).into();
+    RowView {
+        label: text(|row| &row.label),
+        text: text(|row| &row.text),
+        annotation: text(|row| &row.annotation),
+    }
 }

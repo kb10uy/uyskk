@@ -17,6 +17,21 @@ struct UyskkText {
     std::string string() const { return {data, length}; }
 };
 
+// The page of the candidate list to show, without rows if there is none.
+struct UyskkPage {
+    size_t count;
+    size_t selected;
+    bool hasPrevious;
+    bool hasNext;
+    UyskkText position;
+};
+
+struct UyskkRow {
+    UyskkText label;
+    UyskkText text;
+    UyskkText annotation;
+};
+
 extern "C" {
 // Null if the shelf cannot be opened.
 UyskkShelf *uyskk_shelf_open();
@@ -28,8 +43,13 @@ UyskkSession *uyskk_session_new(const UyskkShelf *shelf);
 void uyskk_session_free(UyskkSession *session);
 // Returns whether the key was consumed.
 bool uyskk_session_key(UyskkSession *session, uint32_t sym, uint32_t unicode, uint32_t states);
+// Commit the candidate on a row of the page, and turn the page. Both return whether anything was done.
+bool uyskk_session_select(UyskkSession *session, size_t row);
+bool uyskk_session_turn_page(UyskkSession *session, bool forward);
 void uyskk_session_reset(UyskkSession *session);
-// The text that the last key committed.
+// The text that the last key or selection committed.
 UyskkText uyskk_session_committed(const UyskkSession *session);
 UyskkText uyskk_session_preedit(const UyskkSession *session);
+UyskkPage uyskk_session_page(const UyskkSession *session);
+UyskkRow uyskk_session_row(const UyskkSession *session, size_t row);
 }

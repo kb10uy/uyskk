@@ -11,6 +11,7 @@
 #include <fcitx-utils/key.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
+#include <fcitx/candidatelist.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
@@ -40,7 +41,23 @@ protected:
     void updatePreeditImpl() override { preedit = inputPanel().clientPreedit().toString(); }
 };
 
-// Each line of the answer is the key, whether it was accepted, everything committed so far, and the preedit.
+// The rows with the selected one in brackets, and the position.
+std::string page(const fcitx::InputPanel &panel) {
+    const auto list = panel.candidateList();
+    if (!list) {
+        return "";
+    }
+    std::string text;
+    for (int index = 0; index < list->size(); ++index) {
+        const auto row = list->label(index).toString() + list->candidate(index).textWithComment(":").toString();
+        text += (index == list->cursorIndex() ? "[" + row + "]" : row) + " ";
+    }
+    return text + "(" + panel.auxDown().toString() + ")";
+}
+
+// Each line of the answer is the key, whether it was accepted, everything committed so far, the preedit, and the
+// page. Instead of a key, `reset`, `click:` with a row, `previous`, and `next` are what the application and the
+// panel of Fcitx do.
 std::string type(fcitx::Instance &instance, std::istream &keys) {
     std::ostringstream answer;
     Field field(instance.inputContextManager());
@@ -51,11 +68,18 @@ std::string type(fcitx::Instance &instance, std::istream &keys) {
         bool accepted = true;
         if (token == "reset") {
             field.reset();
+        } else if (token.starts_with("click:")) {
+            const auto list = field.inputPanel().candidateList();
+            list->candidate(std::stoi(token.substr(6))).select(&field);
+        } else if (token == "previous" || token == "next") {
+            const auto list = field.inputPanel().candidateList();
+            token == "next" ? list->toPageable()->next() : list->toPageable()->prev();
         } else {
             fcitx::KeyEvent event(&field, fcitx::Key(token));
             accepted = field.keyEvent(event);
         }
-        answer << token << '|' << accepted << '|' << field.committed << '|' << field.preedit << '\n';
+        answer << token << '|' << accepted << '|' << field.committed << '|' << field.preedit << '|'
+               << page(field.inputPanel()) << '\n';
     }
     return answer.str();
 }

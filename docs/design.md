@@ -308,6 +308,9 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 - Each input context has its own engine, which starts in hiragana mode and keeps its input mode while the context exists. The shelf is shared.
 - Keys are read as they come from the keyboard layout, before Fcitx normalizes them. A key with Super, Hyper, or Meta is never consumed.
 - The preedit is drawn by the application if it can, and by the input panel of Fcitx otherwise. It is discarded when the application resets the context or the focus leaves.
+- The candidate list is that of Fcitx, so its theme and font apply. The addon gives it one page at a time as the engine divides it, with the labels, the annotations, and the position of the selected candidate among all candidates above the rows. It asks for a vertical list whatever the setting of Fcitx, since annotations make rows long.
+- While the list is shown the cursor is at the start of the preedit, because Fcitx places the list at the cursor.
+- Clicking a row commits its candidate. The page buttons of the list and the wheel turn the page as choices of the engine, like the keys.
 - Fcitx asks its addons to save when it exits. The addon saves the personal dictionary then, without the usual delay.
 - Warnings and dictionary errors go to standard error.
 
@@ -315,7 +318,7 @@ Fcitx 5 runs every input method in one process, so the addon keeps the dictionar
 
 The test of the crate runs Fcitx inside the test process, with the addon and an input context that records what it receives.
 
-The candidate list, the input mode display, pasting, error notices, reloading the configuration, and an installer are not there yet.
+The input mode display, pasting, error notices, reloading the configuration, and an installer are not there yet.
 
 ### Configuration files
 
