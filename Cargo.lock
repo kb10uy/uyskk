@@ -303,6 +303,15 @@ dependencies = [
 name = "uyskk-server"
 version = "0.1.0"
 dependencies = [
+ "uyskk-core",
+ "uyskk-protocol",
+ "uyskk-shelf",
+]
+
+[[package]]
+name = "uyskk-shelf"
+version = "0.1.0"
+dependencies = [
  "etcetera",
  "serde",
  "toml",

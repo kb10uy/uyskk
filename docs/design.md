@@ -65,15 +65,18 @@ The crate boundaries, file names, and development sequence below are tentative.
 
 ### Workspace layout
 
-| Crate | Responsibilities |
-| --- | --- |
-| `uyskk-core` | Input state, romaji conversion, and SKK conversion |
-| `uyskk-dictionary` | Dictionary I/O, lookup, learning, and okurigana restrictions |
-| `uyskk-lua` | Lua runtime, evaluation of embedded dictionary code, and extension APIs |
-| `uyskk-windows` | Windows Text Services Framework (TSF) integration and candidate window |
-| `uyskk-protocol` | Messages between a frontend and the dictionary server, and their transport |
-| `uyskk-server` | The resident dictionary server |
-| `uyskk-skkserv` | Optional skkserv protocol support |
+What is deployed, a frontend or a program, is in `apps/`. The libraries they are built from are in `crates/`, and development tools are in `tools/`.
+
+| Crate | Directory | Responsibilities |
+| --- | --- | --- |
+| `uyskk-core` | `crates/` | Input state, romaji conversion, and SKK conversion |
+| `uyskk-dictionary` | `crates/` | Dictionary I/O, lookup, learning, and okurigana restrictions |
+| `uyskk-lua` | `crates/` | Lua runtime, evaluation of embedded dictionary code, and extension APIs |
+| `uyskk-protocol` | `crates/` | Messages between a frontend and the dictionary server, and their transport |
+| `uyskk-shelf` | `crates/` | `config.toml`, the dictionaries it names, and the personal dictionary, for the process that owns them |
+| `uyskk-skkserv` | `crates/` | Optional skkserv protocol support |
+| `uyskk-windows` | `apps/` | Windows Text Services Framework (TSF) integration and candidate window |
+| `uyskk-server` | `apps/` | The resident dictionary server |
 
 ### Input state and testing
 
@@ -89,7 +92,7 @@ TSF loads the frontend DLL into the process of every application. Dictionaries, 
 
 The frontend DLL keeps the engine and reaches the resident process through an implementation of the dictionary interface of the core, so the core does not change. Lua embedded in dictionaries runs in the resident process while Lua key hooks run inside each application.
 
-This applies to Windows only. Where the input method framework already runs the IME in one process, that process uses the dictionaries directly.
+This applies to Windows only. Where the input method framework already runs the IME in one process, that process uses the dictionaries directly, through `uyskk-shelf` as the server does.
 
 #### Dictionary server
 
@@ -157,7 +160,7 @@ The profile names the DLL as its icon file. The icon is `assets/icon.ico`, which
 
 During development the registered path is a staging directory, not the build output. Registration needs elevation and happens once. Each deploy renames the DLL already in place, which Windows allows while it is loaded, and copies the new build to the registered path. An application picks up the new DLL when it restarts.
 
-`crates/uyskk-windows/scripts/deploy.ps1` builds the DLL and the dictionary server and stages them in `target/tsf-dev/`, stopping the staged server if it runs. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.
+`apps/uyskk-windows/scripts/deploy.ps1` builds the DLL and the dictionary server and stages them in `target/tsf-dev/`, stopping the staged server if it runs. With `-Register` or `-Unregister` it runs `regsvr32` on the staged DLL instead, which needs an elevated shell.
 
 The staging directory grants read and execute access to `ALL APPLICATION PACKAGES`. Without it, sandboxed applications fail to load the DLL and report nothing.
 
@@ -165,7 +168,7 @@ Debug builds have their own CLSID, profile GUID, and display name, so they can b
 
 Every COM method catches panics, because unwinding out of one aborts the application. Logs go to `OutputDebugStringW`, because a sandboxed application cannot write files.
 
-`crates/uyskk-windows/scripts/install.ps1` installs a release build, and there is no other installer.
+`apps/uyskk-windows/scripts/install.ps1` installs a release build, and there is no other installer.
 
 - It builds the DLL and the server as the user who runs it, and then runs itself elevated for the rest, which asks once.
 - The files go to `uySKK` under the program files folder. The registration is for the machine, so the files do not belong in the folder of one user, and sandboxed applications can already read there.

@@ -181,7 +181,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let directory = env::temp_dir().join(format!("uyskk-server-test-{}-{name}", process::id()));
+        let directory = env::temp_dir().join(format!("uyskk-settings-test-{}-{name}", process::id()));
         fs::create_dir_all(&directory).unwrap();
         directory
     }

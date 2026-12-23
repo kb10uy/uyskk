@@ -2,6 +2,7 @@ use std::io::{self, Read, Write};
 
 use uyskk_core::{Candidate, Dictionary};
 use uyskk_protocol::{FrontendSettings, Request, Response, VERSION, read_frame, write_frame};
+use uyskk_shelf::Shelf;
 
 pub trait Service {
     fn dictionary(&self) -> &dyn Dictionary;
@@ -9,6 +10,20 @@ pub trait Service {
     fn settings(&self) -> FrontendSettings;
 
     fn reload(&self) -> Result<(), String>;
+}
+
+impl Service for Shelf {
+    fn dictionary(&self) -> &dyn Dictionary {
+        self
+    }
+
+    fn settings(&self) -> FrontendSettings {
+        Shelf::settings(self)
+    }
+
+    fn reload(&self) -> Result<(), String> {
+        Shelf::reload(self)
+    }
 }
 
 pub fn serve(mut reader: impl Read, mut writer: impl Write, service: &impl Service) -> io::Result<()> {
@@ -42,10 +57,11 @@ fn done(result: Result<(), impl ToString>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::ErrorKind, sync::Mutex};
+    use std::{env, fs, io::ErrorKind, process, sync::Mutex, time::Duration};
 
     use uyskk_core::{DictionaryError, LookupKey, MemoryDictionary};
     use uyskk_protocol::{Lookup, OkuriText, RomajiRule};
+    use uyskk_shelf::Directories;
 
     use super::*;
 
@@ -208,6 +224,41 @@ mod tests {
         let failure = Response::Error("config.toml: malformed".to_owned());
         assert_eq!(responses, [Response::Done, failure]);
         assert!(service.1.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_client_has_the_shelf_read_its_configuration_again() {
+        let directory = env::temp_dir().join(format!("uyskk-server-test-{}-client", process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(directory.join("config")).unwrap();
+        let directories = Directories {
+            config: directory.join("config"),
+            data: directory.join("data"),
+            cache: directory.join("cache"),
+        };
+        let shelf = Shelf::open(directories, Duration::from_secs(60), |warning| panic!("{warning}"));
+        let defaults = shelf.settings();
+        fs::write(
+            directory.join("config").join("config.toml"),
+            "[candidate_list]\npage_size = 3\n",
+        )
+        .unwrap();
+        let mut input = Vec::new();
+        for request in [Request::Settings, Request::Reload, Request::Settings] {
+            write_frame(&mut input, &request.encode()).unwrap();
+        }
+        let mut output = Vec::new();
+        serve(input.as_slice(), &mut output, &shelf).unwrap_err();
+        let mut reader = output.as_slice();
+        let mut answer = || Response::decode(&read_frame(&mut reader).unwrap()).unwrap();
+        let read_again = FrontendSettings {
+            page_size: 3,
+            ..defaults.clone()
+        };
+        assert_eq!(answer(), Response::Settings(defaults));
+        assert_eq!(answer(), Response::Done);
+        assert_eq!(answer(), Response::Settings(read_again));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

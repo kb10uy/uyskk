@@ -1,6 +1,6 @@
 [package]
-name = "uyskk-server"
-description = "Resident dictionary server of uySKK"
+name = "uyskk-shelf"
+description = "Configuration, dictionaries, and learning of uySKK for the process that owns them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

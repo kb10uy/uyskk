@@ -3,8 +3,6 @@
 
 mod log;
 mod serve;
-mod settings;
-mod shelf;
 
 use std::process::ExitCode;
 
@@ -13,8 +11,7 @@ fn run() -> std::io::Result<std::convert::Infallible> {
     use std::{io, sync::Arc, thread, time::Duration};
 
     use uyskk_protocol::pipe::{self, Listener};
-
-    use crate::{settings::Directories, shelf::Shelf};
+    use uyskk_shelf::{Directories, Shelf};
 
     const LOG: &str = if cfg!(debug_assertions) {
         "server-dev.log"

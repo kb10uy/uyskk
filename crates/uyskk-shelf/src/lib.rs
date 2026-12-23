@@ -1,4 +1,5 @@
 mod learning;
+mod settings;
 
 use std::{
     collections::HashMap,
@@ -12,11 +13,9 @@ use uyskk_core::{Candidate, Dictionary, DictionaryError, LookupKey};
 use uyskk_dictionary::DictionaryStack;
 use uyskk_protocol::FrontendSettings;
 
-use crate::{
-    serve::Service,
-    settings::{Directories, Settings},
-};
 use learning::{Loading, Refusing, Unavailable};
+pub use settings::Directories;
+use settings::Settings;
 
 type Personal = Arc<dyn Dictionary + Send + Sync>;
 
@@ -73,33 +72,13 @@ impl Shelf {
         let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&served.dictionaries)
     }
-}
 
-impl Dictionary for Shelf {
-    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
-        self.dictionaries().lookup(key)
-    }
-
-    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-        self.dictionaries().learn(key, candidate)
-    }
-
-    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
-        self.dictionaries().forget(key, candidate)
-    }
-}
-
-impl Service for Shelf {
-    fn dictionary(&self) -> &dyn Dictionary {
-        self
-    }
-
-    fn settings(&self) -> FrontendSettings {
+    pub fn settings(&self) -> FrontendSettings {
         let served = self.served.read().unwrap_or_else(PoisonError::into_inner);
         served.settings.clone()
     }
 
-    fn reload(&self) -> Result<(), String> {
+    pub fn reload(&self) -> Result<(), String> {
         let mut personal = self.personal.lock().unwrap_or_else(PoisonError::into_inner);
         let settings = Settings::load(&self.directories.config).map_err(|error| {
             let reason = format!("{}: {error}", self.directories.config.join("config.toml").display());
@@ -131,6 +110,20 @@ impl Service for Shelf {
     }
 }
 
+impl Dictionary for Shelf {
+    fn lookup(&self, key: &LookupKey<'_>) -> Result<Vec<Candidate>, DictionaryError> {
+        self.dictionaries().lookup(key)
+    }
+
+    fn learn(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.dictionaries().learn(key, candidate)
+    }
+
+    fn forget(&self, key: &LookupKey<'_>, candidate: &Candidate) -> Result<(), DictionaryError> {
+        self.dictionaries().forget(key, candidate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -138,10 +131,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use uyskk_protocol::{Request, Response, read_frame, write_frame};
-
     use super::*;
-    use crate::serve::serve;
 
     const PERSONAL: &str = if cfg!(debug_assertions) {
         "personal.dic.dev"
@@ -241,29 +231,6 @@ mod tests {
         assert_eq!(texts(&shelf, "かんじ"), ["幹事"]);
         assert_eq!(texts(&shelf, "とうろく"), ["登録"]);
         assert!(!directory.join("data").join(PERSONAL).exists());
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn a_client_has_the_configuration_read_again() {
-        let directory = scratch("client");
-        let shelf = open(&directory, |warning| panic!("{warning}"));
-        configure(&directory, "[candidate_list]\npage_size = 3\n");
-        let mut input = Vec::new();
-        for request in [Request::Settings, Request::Reload, Request::Settings] {
-            write_frame(&mut input, &request.encode()).unwrap();
-        }
-        let mut output = Vec::new();
-        serve(input.as_slice(), &mut output, &shelf).unwrap_err();
-        let mut reader = output.as_slice();
-        let mut answer = || Response::decode(&read_frame(&mut reader).unwrap()).unwrap();
-        let read_again = FrontendSettings {
-            page_size: 3,
-            ..Settings::default().frontend()
-        };
-        assert_eq!(answer(), Response::Settings(Settings::default().frontend()));
-        assert_eq!(answer(), Response::Done);
-        assert_eq!(answer(), Response::Settings(read_again));
         fs::remove_dir_all(directory).unwrap();
     }
 
