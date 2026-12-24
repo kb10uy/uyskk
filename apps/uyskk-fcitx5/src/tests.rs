@@ -80,7 +80,8 @@ fn types_through_fcitx_and_saves_at_exit() {
          q a l a Control+j K a menu:2 a menu:4 menu:0 \
          config:broken.toml menu:6 a config:fixed.toml menu:6 a \
          K a k i space space numbersign menu:6 F1 Control+a \
-         K a Control+v copy:貼付 Control+v Control+g Control+v K a k i space Control+v",
+         K a Control+v copy:貼付 Control+v Control+g Control+v K a k i space Control+v \
+         K a Kanji a Kanji a",
     )
     .unwrap();
     let mut buffer = vec![0; 1 << 16];
@@ -193,6 +194,12 @@ fn types_through_fcitx_and_saves_at_exit() {
             "i|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▽カキ||",
             "space|1|か感じあ感じ牡蠣下記アｱああ牡蠣|▼牡蠣||uySKK: DIR/config/uySKK/missing.dic: No such file or directory (os error 2)",
             "Control+v|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|||",
+            "K|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|▽k||",
+            "a|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|▽カ||",
+            "Kanji|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|||A,A,A 直接入力,A 直接入力",
+            "a|0|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|||",
+            "Kanji|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付|||あ,あ,あ ひらがな,あ ひらがな",
+            "a|1|か感じあ感じ牡蠣下記アｱああ牡蠣牡蠣貼付あ|||",
         ]
     );
     // Nothing waited for the delayed save, so this is the one at exit.

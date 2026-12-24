@@ -168,6 +168,16 @@ impl Session {
         self.clear();
     }
 
+    /// Select a mode with a key, which leaves what is being composed alone if the mode is the current one.
+    pub fn switch_mode(&mut self, mode: InputMode) {
+        if mode == self.mode() {
+            self.committed.clear();
+            self.notice.clear();
+        } else {
+            self.set_mode(mode);
+        }
+    }
+
     pub fn reset(&mut self) {
         self.engine.reset();
         self.clear();

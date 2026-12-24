@@ -9,6 +9,14 @@ pub const MODES: [InputMode; 5] = [
     InputMode::Direct,
 ];
 
+pub fn toggled(mode: InputMode) -> InputMode {
+    if mode == InputMode::Direct {
+        InputMode::Hiragana
+    } else {
+        InputMode::Direct
+    }
+}
+
 pub fn glyph(mode: InputMode) -> &'static str {
     match mode {
         InputMode::Hiragana => "あ",

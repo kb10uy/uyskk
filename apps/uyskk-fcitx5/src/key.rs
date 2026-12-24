@@ -1,10 +1,28 @@
-use uyskk_core::{Key, KeyEvent, Modifiers};
+use uyskk_core::{InputMode, Key, KeyEvent, Modifiers};
+
+use crate::mode;
 
 const SHIFT: u32 = 1 << 0;
 const CTRL: u32 = 1 << 2;
 const ALT: u32 = 1 << 3;
 // Hyper, Super, and Meta, including the virtual ones of GTK.
 const FOREIGN: u32 = 1 << 5 | 1 << 6 | 1 << 26 | 1 << 27 | 1 << 28;
+
+/// The mode that a key for switching input methods selects, whatever is bound in the engine.
+pub fn mode_switch(sym: u32, states: u32, current: InputMode) -> Option<InputMode> {
+    if states & FOREIGN != 0 {
+        return None;
+    }
+    match sym {
+        // Kanji, Zenkaku, Hankaku, and Zenkaku_Hankaku.
+        0xff21 | 0xff28..=0xff2a => Some(mode::toggled(current)),
+        // Hangul and Hangul_Hanja are what the kana and the eisu key of a JIS keyboard of Apple send.
+        0xff31 if current == InputMode::Direct => Some(InputMode::Hiragana),
+        0xff31 => Some(current),
+        0xff34 => Some(InputMode::Direct),
+        _ => None,
+    }
+}
 
 /// Translate a keysym, the character it stands for or zero, and the state bits of Fcitx.
 pub fn translate(sym: u32, unicode: u32, states: u32) -> Option<KeyEvent> {
@@ -90,6 +108,19 @@ mod tests {
         assert_eq!(translate(0xffb1, u32::from('1'), NUM_LOCK), event("1"));
         assert_eq!(translate(0xff8d, 0x0d, 0), event("RET"));
         assert_eq!(translate(0xff96, 0, 0), event("Left"));
+    }
+
+    #[test]
+    fn input_method_keys_switch_the_mode() {
+        for sym in [0xff21, 0xff28, 0xff29, 0xff2a] {
+            assert_eq!(mode_switch(sym, 0, InputMode::Direct), Some(InputMode::Hiragana));
+            assert_eq!(mode_switch(sym, ALT, InputMode::Katakana), Some(InputMode::Direct));
+            assert_eq!(mode_switch(sym, SUPER, InputMode::Direct), None);
+        }
+        assert_eq!(mode_switch(0xff31, 0, InputMode::Direct), Some(InputMode::Hiragana));
+        assert_eq!(mode_switch(0xff31, 0, InputMode::Katakana), Some(InputMode::Katakana));
+        assert_eq!(mode_switch(0xff34, 0, InputMode::Katakana), Some(InputMode::Direct));
+        assert_eq!(mode_switch(u32::from('a'), 0, InputMode::Direct), None);
     }
 
     #[test]

@@ -182,6 +182,10 @@ pub unsafe extern "C" fn uyskk_session_free(session: *mut Session) {
 pub unsafe extern "C" fn uyskk_session_key(session: *mut Session, sym: u32, unicode: u32, states: u32) -> bool {
     let session = unsafe { &mut *session };
     guard_session(session, |session| {
+        if let Some(mode) = key::mode_switch(sym, states, session.mode()) {
+            session.switch_mode(mode);
+            return true;
+        }
         key::translate(sym, unicode, states).is_some_and(|key| session.process_key(&key))
     })
 }
