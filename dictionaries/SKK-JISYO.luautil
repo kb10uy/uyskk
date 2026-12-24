@@ -1,0 +1,32 @@
+;; -*- coding: utf-8 -*-
+きょう /(lua date)/
+あした /(lua date "1")/
+あす /(lua date "1")/
+あさって /(lua date "2")/
+きのう /(lua date "-1")/
+おととい /(lua date "-2")/
+ことし /(lua year)/
+らいねん /(lua year "1")/
+きょねん /(lua year "-1")/
+こんげつ /(lua month)/
+らいげつ /(lua month "1")/
+せんげつ /(lua month "-1")/
+ようび /(lua weekday)/
+えと /(lua eto)/
+いま /(lua time)/
+じこく /(lua time)/
+にちじ /(lua datetime)/
+こいん /(lua coin)/
+today /(lua date)/
+tomorrow /(lua date "1")/
+yesterday /(lua date "-1")/
+year /(lua year)/
+month /(lua month)/
+weekday /(lua weekday)/
+eto /(lua eto)/
+now /(lua time)/
+time /(lua time)/
+datetime /(lua datetime)/
+unixtime /(lua unixtime)/
+coin /(lua coin)/
+uuid /(lua uuid)/

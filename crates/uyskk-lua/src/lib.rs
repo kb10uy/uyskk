@@ -289,6 +289,30 @@ mod tests {
     }
 
     #[test]
+    fn the_utility_dictionary_answers_every_reading_it_lists() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dictionaries");
+        let text = fs::read_to_string(directory.join("SKK-JISYO.luautil")).unwrap();
+        let mut dictionary = SkkDictionary::parse(&text, |_, e| panic!("{e}"));
+        let code = LuaCode::load(&directory.join("SKK-JISYO.luautil.lua"), |warning| panic!("{warning}"));
+        dictionary.set_code(code.unwrap());
+        for line in text.lines().filter(|line| !line.starts_with(";;")) {
+            let reading = line.split(' ').next().unwrap();
+            assert!(!dictionary.lookup(&key(reading)).unwrap().is_empty(), "{reading}");
+        }
+        assert_eq!(dictionary.lookup(&key("today")).unwrap().len(), 7);
+        let uuid = texts(dictionary.lookup(&key("uuid")).unwrap()).remove(0);
+        let shape: String = uuid
+            .chars()
+            .map(|c| if c.is_ascii_hexdigit() { 'x' } else { c })
+            .collect();
+        assert_eq!(shape, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+        assert!(
+            uuid.as_bytes()[14] == b'4' && b"89ab".contains(&uuid.as_bytes()[19]),
+            "{uuid}"
+        );
+    }
+
+    #[test]
     fn a_registered_word_that_reads_as_a_call_is_learned_as_text() {
         let personal = Arc::new(PersonalDictionary::default());
         let dictionary = Numeric(Arc::clone(&personal));
