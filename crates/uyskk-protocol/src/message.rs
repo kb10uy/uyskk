@@ -55,6 +55,7 @@ impl Lookup {
                 consonant: okuri.consonant,
                 kana: &okuri.kana,
             }),
+            numbers: &[],
         }
     }
 }
@@ -908,6 +909,7 @@ mod tests {
                 consonant: 'r',
                 kana: "り",
             }),
+            numbers: &[],
         };
         let lookup = Lookup::from(&key);
         assert_eq!(lookup.key(), key);

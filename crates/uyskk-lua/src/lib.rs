@@ -53,6 +53,7 @@ impl LuaCode {
         let context = self.lua.create_table()?;
         context.raw_set("reading", key.stem)?;
         context.raw_set("okuri", key.okuri.map(|okuri| okuri.kana))?;
+        context.raw_set("numbers", key.numbers)?;
         let arguments: Variadic<&str> = arguments.iter().map(String::as_str).collect();
         let value = callee.call((context, arguments))?;
         let mut candidates = match value {
@@ -153,6 +154,7 @@ mod tests {
             end,
             memory = function() return string.rep("x", 32 << 20) end,
             number = function() return 1 end,
+            numbers = function(context) return #context.numbers .. ":" .. table.concat(context.numbers, "+") end,
         }
     "##;
 
@@ -170,7 +172,11 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey { stem, okuri: None }
+        LookupKey {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
     }
 
     fn texts(candidates: Vec<Candidate>) -> Vec<String> {
@@ -191,8 +197,18 @@ mod tests {
                 consonant: 'k',
                 kana: "き",
             }),
+            numbers: &[],
         };
         assert_eq!(texts(code.call("context", &[], &okuri)), ["おお", "き"]);
+    }
+
+    #[test]
+    fn functions_receive_the_numbers_of_a_reading_that_has_them() {
+        let mut dictionary = SkkDictionary::parse("#d# /(lua numbers)/\n", |_, e| panic!("{e}"));
+        dictionary.set_code(code("numbers"));
+        let dictionary = Numeric(dictionary);
+        assert_eq!(texts(dictionary.lookup(&key("2d06")).unwrap()), ["2:2+06"]);
+        assert_eq!(texts(dictionary.lookup(&key("#d#")).unwrap()), ["0:"]);
     }
 
     #[test]
@@ -295,11 +311,22 @@ mod tests {
         let mut dictionary = SkkDictionary::parse(&text, |_, e| panic!("{e}"));
         let code = LuaCode::load(&directory.join("SKK-JISYO.luautil.lua"), |warning| panic!("{warning}"));
         dictionary.set_code(code.unwrap());
+        let dictionary = Numeric(dictionary);
         for line in text.lines().filter(|line| !line.starts_with(";;")) {
-            let reading = line.split(' ').next().unwrap();
-            assert!(!dictionary.lookup(&key(reading)).unwrap().is_empty(), "{reading}");
+            let reading = line.split(' ').next().unwrap().replace('#', "0");
+            assert!(!dictionary.lookup(&key(&reading)).unwrap().is_empty(), "{reading}");
         }
         assert_eq!(dictionary.lookup(&key("today")).unwrap().len(), 7);
+        let epoch = texts(dictionary.lookup(&key("ununix0")).unwrap());
+        assert_eq!(epoch[1], "1970-01-01T00:00:00Z");
+        let late = texts(dictionary.lookup(&key("ununix1798105565")).unwrap());
+        assert_eq!(late[1], "2026-12-24T09:46:05Z");
+        assert!(
+            dictionary
+                .lookup(&key("ununix99999999999999999999"))
+                .unwrap()
+                .is_empty()
+        );
         let uuid = texts(dictionary.lookup(&key("uuid")).unwrap()).remove(0);
         let shape: String = uuid
             .chars()

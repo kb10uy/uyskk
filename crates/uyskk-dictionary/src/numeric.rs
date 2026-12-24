@@ -129,6 +129,7 @@ impl<D: Dictionary> Numeric<D> {
                     let key = LookupKey {
                         stem: number,
                         okuri: None,
+                        numbers: &[],
                     };
                     self.0
                         .lookup(&key)?
@@ -151,7 +152,14 @@ impl<D: Dictionary> Numeric<D> {
 
     fn source_key<'a>(key: &LookupKey<'a>, candidate: &'a Candidate, stem: &'a str) -> (LookupKey<'a>, Candidate) {
         match &candidate.source {
-            Some(source) => (LookupKey { stem, okuri: key.okuri }, Candidate::new(source.clone())),
+            Some(source) => (
+                LookupKey {
+                    stem,
+                    okuri: key.okuri,
+                    numbers: &[],
+                },
+                Candidate::new(source.clone()),
+            ),
             None => (*key, candidate.clone()),
         }
     }
@@ -165,6 +173,7 @@ impl<D: Dictionary> Dictionary for Numeric<D> {
             let numeric = LookupKey {
                 stem: &stem,
                 okuri: key.okuri,
+                numbers: &numbers,
             };
             for entry in self.0.lookup(&numeric)? {
                 for text in self.expand(&entry.text, &numbers)? {
@@ -210,7 +219,13 @@ mod tests {
     use crate::{DictionaryStack, PersonalDictionary, SkkDictionary};
 
     fn texts(dictionary: &impl Dictionary, stem: &str) -> Vec<String> {
-        let candidates = dictionary.lookup(&LookupKey { stem, okuri: None }).unwrap();
+        let candidates = dictionary
+            .lookup(&LookupKey {
+                stem,
+                okuri: None,
+                numbers: &[],
+            })
+            .unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
     }
 
@@ -273,6 +288,7 @@ mod tests {
             .lookup(&LookupKey {
                 stem: "3かい",
                 okuri: None,
+                numbers: &[],
             })
             .unwrap();
         assert_eq!(candidates[1].annotation.as_deref(), Some("kanji"));
@@ -296,6 +312,7 @@ mod tests {
         let key = LookupKey {
             stem: "5かい",
             okuri: None,
+            numbers: &[],
         };
         let chosen = dictionary.lookup(&key).unwrap().remove(1);
         dictionary.learn(&key, &chosen).unwrap();
@@ -314,6 +331,7 @@ mod tests {
         let key = LookupKey {
             stem: "だい100",
             okuri: None,
+            numbers: &[],
         };
         for word in ["第100", "第#1"] {
             let registered = Candidate {

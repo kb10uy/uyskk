@@ -22,7 +22,13 @@ mod tests {
     use crate::{DictionaryStack, SkkDictionary};
 
     fn texts(dictionary: &impl Dictionary, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
-        let candidates = dictionary.lookup(&LookupKey { stem, okuri }).unwrap();
+        let candidates = dictionary
+            .lookup(&LookupKey {
+                stem,
+                okuri,
+                numbers: &[],
+            })
+            .unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
     }
 

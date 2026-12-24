@@ -263,7 +263,11 @@ mod tests {
     }
 
     fn lookup(dictionary: &ServerDictionary, stem: &str) -> Result<Vec<Candidate>, DictionaryError> {
-        dictionary.lookup(&LookupKey { stem, okuri: None })
+        dictionary.lookup(&LookupKey {
+            stem,
+            okuri: None,
+            numbers: &[],
+        })
     }
 
     #[test]
@@ -301,6 +305,7 @@ mod tests {
         let key = LookupKey {
             stem: "かんじ",
             okuri: None,
+            numbers: &[],
         };
         assert_eq!(dictionary.learn(&key, &Candidate::new("漢字")), Ok(()));
         assert_eq!(dictionary.forget(&key, &Candidate::new("漢字")), Ok(()));
@@ -311,6 +316,7 @@ mod tests {
         let numeric = LookupKey {
             stem: "3かい",
             okuri: None,
+            numbers: &[],
         };
         assert_eq!(dictionary.learn(&numeric, &generated), Ok(()));
         assert_eq!(

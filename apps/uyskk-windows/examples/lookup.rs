@@ -14,6 +14,7 @@ fn main() {
         match dictionary.lookup(&LookupKey {
             stem: &stem,
             okuri: None,
+            numbers: &[],
         }) {
             Ok(candidates) => {
                 let texts: Vec<&str> = candidates.iter().map(|candidate| candidate.text.as_str()).collect();

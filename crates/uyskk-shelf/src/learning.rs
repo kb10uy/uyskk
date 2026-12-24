@@ -210,7 +210,11 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey { stem, okuri: None }
+        LookupKey {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
     }
 
     fn wait_for(path: &Path) -> String {

@@ -149,7 +149,11 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey { stem, okuri: None }
+        LookupKey {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
     }
 
     fn texts(dictionary: &PersonalDictionary, stem: &str) -> Vec<String> {

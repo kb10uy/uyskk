@@ -269,6 +269,7 @@ mod tests {
             .lookup(&LookupKey {
                 stem: "かんじ",
                 okuri: None,
+                numbers: &[],
             })
             .unwrap();
         let texts: Vec<_> = candidates.iter().map(|c| c.text.as_str()).collect();
@@ -288,6 +289,7 @@ mod tests {
                 consonant: 'k',
                 kana: "く",
             }),
+            numbers: &[],
         };
         let candidates = stack.lookup(&key).unwrap();
         let annotated: Vec<_> = candidates
@@ -309,6 +311,7 @@ mod tests {
             .lookup(&LookupKey {
                 stem: "ゔ",
                 okuri: None,
+                numbers: &[],
             })
             .unwrap();
         assert_eq!(candidates.len(), 2);
@@ -320,6 +323,7 @@ mod tests {
         LookupKey {
             stem,
             okuri: okuri.map(|(consonant, kana)| Okuri { consonant, kana }),
+            numbers: &[],
         }
     }
 
@@ -466,6 +470,7 @@ mod tests {
             let key = LookupKey {
                 stem: "おお",
                 okuri: Some(Okuri { consonant: 'k', kana }),
+                numbers: &[],
             };
             assert_eq!(dictionary.lookup(&key).unwrap(), expected.map(Candidate::new));
         }

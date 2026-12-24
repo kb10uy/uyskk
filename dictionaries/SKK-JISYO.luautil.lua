@@ -20,11 +20,17 @@ local function normalized(year, month, day)
     return os.date("*t", os.time({ year = year, month = month, day = day, hour = 12 }))
 end
 
-local function zone(now, t)
-    local utc = os.date("!*t", now)
-    utc.isdst = t.isdst
-    local minutes = math.tointeger(os.difftime(now, os.time(utc)) // 60)
+local function zone(seconds, t)
+    local utc = os.date("!*t", seconds)
+    local days = t.year == utc.year and t.yday - utc.yday or (t.year > utc.year and 1 or -1)
+    local minutes = (days * 24 + t.hour - utc.hour) * 60 + t.min - utc.min
     return ("%s%02d:%02d"):format(minutes < 0 and "-" or "+", math.abs(minutes) // 60, math.abs(minutes) % 60)
+end
+
+local function rfc3339(seconds, utc)
+    local t = os.date(utc and "!*t" or "*t", seconds)
+    local offset = utc and "Z" or zone(seconds, t)
+    return ("%04d-%02d-%02dT%02d:%02d:%02d%s"):format(t.year, t.month, t.day, t.hour, t.min, t.sec, offset)
 end
 
 return {
@@ -84,11 +90,15 @@ return {
         return {
             ("%s %02d:%02d"):format(date, t.hour, t.min),
             ("%04d/%02d/%02d %02d:%02d"):format(t.year, t.month, t.day, t.hour, t.min),
-            ("%sT%02d:%02d:%02d%s"):format(date, t.hour, t.min, t.sec, zone(now, t)),
+            rfc3339(now),
         }
     end,
     unixtime = function()
         return tostring(os.time())
+    end,
+    ununix = function(context)
+        local seconds = math.tointeger(tonumber(context.numbers[1]))
+        return seconds and { rfc3339(seconds), rfc3339(seconds, true) }
     end,
     coin = function()
         return math.random(2) == 1 and "表" or "裏"

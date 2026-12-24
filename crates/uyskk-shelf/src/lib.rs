@@ -386,7 +386,11 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey { stem, okuri: None }
+        LookupKey {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
     }
 
     fn texts(shelf: &Shelf, stem: &str) -> Vec<String> {
@@ -642,7 +646,13 @@ mod tests {
         let directory = scratch("personal-behavior");
         let learned = |shelf: &Shelf, kana: &'static str| {
             let okuri = Some(uyskk_core::Okuri { consonant: 'k', kana });
-            let candidates = shelf.lookup(&LookupKey { stem: "おお", okuri }).unwrap();
+            let candidates = shelf
+                .lookup(&LookupKey {
+                    stem: "おお",
+                    okuri,
+                    numbers: &[],
+                })
+                .unwrap();
             candidates
                 .into_iter()
                 .map(|candidate| candidate.text)
@@ -651,7 +661,11 @@ mod tests {
         let shelf = open(&directory, |warning| panic!("{warning}"));
         for (kana, text) in [("く", "多"), ("き", "大")] {
             let okuri = Some(uyskk_core::Okuri { consonant: 'k', kana });
-            let key = LookupKey { stem: "おお", okuri };
+            let key = LookupKey {
+                stem: "おお",
+                okuri,
+                numbers: &[],
+            };
             shelf.learn(&key, &Candidate::new(text)).unwrap();
         }
         assert_eq!(learned(&shelf, "く"), ["多", "大"]);
