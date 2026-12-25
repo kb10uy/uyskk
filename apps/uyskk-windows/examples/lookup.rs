@@ -11,11 +11,7 @@ fn main() {
     }
     println!("settings: {:?}", dictionary.take_settings());
     for stem in env::args().skip(1) {
-        match dictionary.lookup(&LookupKey {
-            stem: &stem,
-            okuri: None,
-            numbers: &[],
-        }) {
+        match dictionary.lookup(&LookupKey::okuri_nasi(&stem)) {
             Ok(candidates) => {
                 let texts: Vec<&str> = candidates.iter().map(|candidate| candidate.text.as_str()).collect();
                 println!("{stem}: {}", texts.join(" / "));

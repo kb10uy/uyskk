@@ -125,7 +125,7 @@ impl Code for LuaCode {
 mod tests {
     use std::{env, fs, path::PathBuf, process, sync::Arc};
 
-    use uyskk_core::{Dictionary, Okuri};
+    use uyskk_core::Dictionary;
     use uyskk_dictionary::{DictionaryStack, Numeric, PersonalDictionary, SkkDictionary};
 
     use super::*;
@@ -172,11 +172,7 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey {
-            stem,
-            okuri: None,
-            numbers: &[],
-        }
+        LookupKey::okuri_nasi(stem)
     }
 
     fn texts(candidates: Vec<Candidate>) -> Vec<String> {
@@ -191,14 +187,7 @@ mod tests {
             texts(code.call("context", &arguments, &key("きょう"))),
             ["きょう", "none", "x,y"]
         );
-        let okuri = LookupKey {
-            stem: "おお",
-            okuri: Some(Okuri {
-                consonant: 'k',
-                kana: "き",
-            }),
-            numbers: &[],
-        };
+        let okuri = LookupKey::okuri_ari("おお", 'k', "き");
         assert_eq!(texts(code.call("context", &[], &okuri)), ["おお", "き"]);
     }
 

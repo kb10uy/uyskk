@@ -126,11 +126,7 @@ impl<D: Dictionary> Numeric<D> {
             };
             let forms: Vec<String> = match kind {
                 '4' => {
-                    let key = LookupKey {
-                        stem: number,
-                        okuri: None,
-                        numbers: &[],
-                    };
+                    let key = LookupKey::okuri_nasi(number);
                     self.0
                         .lookup(&key)?
                         .into_iter()
@@ -219,13 +215,7 @@ mod tests {
     use crate::{DictionaryStack, PersonalDictionary, SkkDictionary};
 
     fn texts(dictionary: &impl Dictionary, stem: &str) -> Vec<String> {
-        let candidates = dictionary
-            .lookup(&LookupKey {
-                stem,
-                okuri: None,
-                numbers: &[],
-            })
-            .unwrap();
+        let candidates = dictionary.lookup(&LookupKey::okuri_nasi(stem)).unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
     }
 
@@ -284,13 +274,7 @@ mod tests {
         assert_eq!(texts(&dictionary, "1がつ2にち"), ["１月２日"]);
         assert_eq!(texts(&dictionary, "12ばん"), ["十二番", "拾弐番"]);
         assert_eq!(texts(&dictionary, "かい"), [""; 0]);
-        let candidates = dictionary
-            .lookup(&LookupKey {
-                stem: "3かい",
-                okuri: None,
-                numbers: &[],
-            })
-            .unwrap();
+        let candidates = dictionary.lookup(&LookupKey::okuri_nasi("3かい")).unwrap();
         assert_eq!(candidates[1].annotation.as_deref(), Some("kanji"));
         assert_eq!(candidates[1].source.as_deref(), Some("#3回"));
     }
@@ -309,11 +293,7 @@ mod tests {
         stack.push(SkkDictionary::parse("#かい /#1回/#3回/\n", |_, e| panic!("{e}")));
         stack.push(Arc::clone(&personal));
         let dictionary = Numeric(stack);
-        let key = LookupKey {
-            stem: "5かい",
-            okuri: None,
-            numbers: &[],
-        };
+        let key = LookupKey::okuri_nasi("5かい");
         let chosen = dictionary.lookup(&key).unwrap().remove(1);
         dictionary.learn(&key, &chosen).unwrap();
         assert_eq!(texts(&personal, "#かい"), ["#3回"]);
@@ -328,11 +308,7 @@ mod tests {
     fn learns_a_registered_word_under_the_numeric_reading() {
         let personal = Arc::new(PersonalDictionary::default());
         let dictionary = Numeric(Arc::clone(&personal));
-        let key = LookupKey {
-            stem: "だい100",
-            okuri: None,
-            numbers: &[],
-        };
+        let key = LookupKey::okuri_nasi("だい100");
         for word in ["第100", "第#1"] {
             let registered = Candidate {
                 source: Some(word.to_owned()),

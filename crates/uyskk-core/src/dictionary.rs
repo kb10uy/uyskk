@@ -13,6 +13,26 @@ pub struct LookupKey<'a> {
     pub numbers: &'a [&'a str],
 }
 
+impl<'a> LookupKey<'a> {
+    /// The key of a reading without okurigana.
+    pub const fn okuri_nasi(stem: &'a str) -> Self {
+        Self {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
+    }
+
+    /// The key of a reading with okurigana.
+    pub const fn okuri_ari(stem: &'a str, consonant: char, kana: &'a str) -> Self {
+        Self {
+            stem,
+            okuri: Some(Okuri { consonant, kana }),
+            numbers: &[],
+        }
+    }
+}
+
 /// The reading of the numeric entries for a stem, with each run of ASCII digits replaced by `#`, and the numbers.
 pub fn numeric_key(stem: &str) -> (String, Vec<&str>) {
     let mut key = String::new();
