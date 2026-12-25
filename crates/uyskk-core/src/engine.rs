@@ -193,6 +193,7 @@ impl Composing {
                 consonant: okuri_consonant(&okuri.kana).or(okuri.point).unwrap_or_default(),
                 kana: &okuri.kana,
             }),
+            numbers: &[],
         }
     }
 

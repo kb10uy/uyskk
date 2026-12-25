@@ -10,6 +10,27 @@ pub struct Okuri<'a> {
 pub struct LookupKey<'a> {
     pub stem: &'a str,
     pub okuri: Option<Okuri<'a>>,
+    pub numbers: &'a [&'a str],
+}
+
+impl<'a> LookupKey<'a> {
+    /// The key of a reading without okurigana.
+    pub const fn okuri_nasi(stem: &'a str) -> Self {
+        Self {
+            stem,
+            okuri: None,
+            numbers: &[],
+        }
+    }
+
+    /// The key of a reading with okurigana.
+    pub const fn okuri_ari(stem: &'a str, consonant: char, kana: &'a str) -> Self {
+        Self {
+            stem,
+            okuri: Some(Okuri { consonant, kana }),
+            numbers: &[],
+        }
+    }
 }
 
 /// The reading of the numeric entries for a stem, with each run of ASCII digits replaced by `#`, and the numbers.
@@ -147,7 +168,13 @@ mod tests {
     use super::*;
 
     fn texts(dictionary: &MemoryDictionary, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
-        let candidates = dictionary.lookup(&LookupKey { stem, okuri }).unwrap();
+        let candidates = dictionary
+            .lookup(&LookupKey {
+                stem,
+                okuri,
+                numbers: &[],
+            })
+            .unwrap();
         candidates.into_iter().map(|candidate| candidate.text).collect()
     }
 

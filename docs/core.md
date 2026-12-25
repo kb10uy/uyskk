@@ -317,6 +317,7 @@ pub trait Dictionary {
 pub struct LookupKey<'a> {
     pub stem: &'a str,
     pub okuri: Option<Okuri<'a>>,
+    pub numbers: &'a [&'a str],
 }
 
 pub struct Candidate {
@@ -332,6 +333,7 @@ pub struct Okuri<'a> {
 ```
 
 - `uyskk-core` owns the trait. Dictionary crates implement it.
+- `numbers` are the numbers that the `#` of the stem stand for, which only numeric conversion fills in when it looks up the entries with `#`. They reach the Lua code of a dictionary. A key that the engine or a frontend makes has none.
 - The call is synchronous and returns owned candidates, so an implementation may forward the call to another process.
 - An empty list means the word is unknown. An error means the lookup failed. Dictionary registration starts only for the former.
 - `learn` tells the dictionary that the user chose a candidate for a key, and `forget` that the user wants it gone. A dictionary that cannot learn ignores both, which is the default. `Arc` of a dictionary is a dictionary, so one can be shared with whatever saves it.
