@@ -310,12 +310,15 @@ mod tests {
         assert_eq!(epoch[1], "1970-01-01T00:00:00Z");
         let late = texts(dictionary.lookup(&key("ununix1798105565")).unwrap());
         assert_eq!(late[1], "2026-12-24T09:46:05Z");
-        assert!(
-            dictionary
-                .lookup(&key("ununix99999999999999999999"))
-                .unwrap()
-                .is_empty()
-        );
+        let last = texts(dictionary.lookup(&key("ununix32535215999")).unwrap());
+        assert_eq!(last[1], "3000-12-31T23:59:59Z");
+        for reading in [
+            "ununix32535216000",
+            "ununix99999999999999999",
+            "ununix99999999999999999999",
+        ] {
+            assert!(dictionary.lookup(&key(reading)).unwrap().is_empty(), "{reading}");
+        }
         let uuid = texts(dictionary.lookup(&key("uuid")).unwrap()).remove(0);
         let shape: String = uuid
             .chars()

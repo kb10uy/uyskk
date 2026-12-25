@@ -6,6 +6,8 @@ local ERAS = {
     { name = "平成", year = 1989, month = 1, day = 8 },
     { name = "昭和", year = 1926, month = 12, day = 25 },
 }
+-- The end of the year 3000 in UTC, after which Windows cannot convert a time.
+local LAST_SECOND = 32535215999
 
 local function era(year, month, day)
     for _, e in ipairs(ERAS) do
@@ -98,7 +100,9 @@ return {
     end,
     ununix = function(context)
         local seconds = math.tointeger(tonumber(context.numbers[1]))
-        return seconds and { rfc3339(seconds), rfc3339(seconds, true) }
+        if seconds and seconds <= LAST_SECOND then
+            return { rfc3339(seconds), rfc3339(seconds, true) }
+        end
     end,
     coin = function()
         return math.random(2) == 1 and "表" or "裏"

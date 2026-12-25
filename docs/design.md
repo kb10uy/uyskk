@@ -61,7 +61,7 @@ lua = "SKK-JISYO.luautil.lua"
 | `いま`, `じこく`, `now`, `time` | The time, as `18:46`, `18時46分`, `午後6時46分`, and `18:46:05` |
 | `にちじ`, `datetime` | The date and the time, as `2026-12-24 18:46`, `2026/12/24 18:46`, and `2026-12-24T18:46:05+09:00` |
 | `unixtime` | The seconds since 1970 |
-| `ununix#` | The time that is the number of seconds since 1970, as `2026-12-24T18:46:05+09:00` and `2026-12-24T09:46:05Z` |
+| `ununix#` | The time that is the number of seconds since 1970, as `2026-12-24T18:46:05+09:00` and `2026-12-24T09:46:05Z`, up to the end of the year 3000 in UTC |
 | `こいん`, `coin` | `表` or `裏` |
 | `uuid` | A version 4 UUID |
 
