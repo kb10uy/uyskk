@@ -463,13 +463,24 @@ fn selects_a_mode_whatever_the_mode_was() {
 }
 
 #[test]
-fn consumes_the_keys_that_select_a_mode_where_they_change_it() {
-    let mut engine = engine_with_mode_keys();
-    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, true]);
+fn consumes_the_keys_that_select_a_mode_even_if_it_is_the_current_one() {
+    let mut config = Config::default();
+    for (keys, function) in [
+        ("Henkan", Function::HiraganaMode),
+        ("Muhenkan C-PageUp", Function::DirectMode),
+        ("C-l", Function::FullwidthAsciiMode),
+    ] {
+        for key in parse_key_sequence(keys).unwrap() {
+            config.keymap.bind(key, function);
+        }
+    }
+    let mut engine = Engine::new(Arc::new(config), Arc::new(dictionary()));
+    assert_eq!(consumes(&engine, "Henkan Muhenkan C-PageUp C-l"), [true; 4]);
     engine.set_mode(F);
-    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, true]);
+    assert_eq!(consumes(&engine, "Henkan Muhenkan C-PageUp C-l"), [true; 4]);
     engine.set_mode(D);
-    assert_eq!(consumes(&engine, "Henkan Muhenkan"), [true, false]);
+    assert_eq!(consumes(&engine, "Henkan Muhenkan C-PageUp"), [true; 3]);
+    assert_eq!(consumes(&engine, "l C-l PageUp"), [false; 3]);
 }
 
 #[test]

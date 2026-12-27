@@ -531,7 +531,7 @@ ng = { output = "ん", next = "g" }
 - `include` lists the rules that the file builds on, applied in order before the file itself. A rule that includes nothing starts with no keys and no romaji rules, so a rule that only adjusts the defaults includes `default`. A rule that includes itself, directly or through another, is an error.
 - A function that is named gets exactly the keys listed, in place of the keys it had, and none if the list is empty. A function that is not named keeps its keys.
 - A key listed for a function is taken from the functions that had it and apply in a conversion state that it does too. Listing one key for two functions in one file is an error unless they apply in different states, as [core.md](core.md) describes.
-- `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was.
+- `hiragana_mode` has no default key. Bound to `Henkan`, with `Muhenkan` added to `direct_mode`, the two keys select their mode whatever the mode was. A key with Ctrl or Alt in `direct_mode`, such as `C-l`, does not reach the application in direct mode either.
 - `sticky_shift` has no default key either, since `;` belongs to some romaji tables. A romaji rule that continues the pending romaji takes the key first.
 - A conversion point is added to those included. The key on the left starts a conversion as if the romaji character on the right had been typed. There is no way to take one away, and a key that is also bound to a function runs the function where it applies.
 - A romaji rule is added to the table, or replaces the rule with the same input. Its value is the output, or a table with the output and the romaji that stays pending after it.
