@@ -61,11 +61,20 @@ std::string page(const fcitx::InputPanel &panel) {
     return text + "(" + panel.auxDown().toString() + ")";
 }
 
+std::string shown(const auto &panel) {
+    if constexpr (requires { panel.overlayMessage(); }) {
+        if (const auto message = panel.overlayMessage().toString(); !message.empty()) {
+            return message;
+        }
+    }
+    return panel.auxUp().toString();
+}
+
 // While Fcitx shows a message: the message, the label, the text of the status area, and the checked items of its menu.
 std::string mode(fcitx::Instance &instance, Field &field) {
-    const auto message = field.inputPanel().overlayMessage().toString();
-    if (message.empty()) {
-        return field.inputPanel().auxUp().toString();
+    const auto message = shown(field.inputPanel());
+    if (message != instance.inputMethodLabel(&field)) {
+        return message;
     }
     auto *status = field.statusArea().actions(fcitx::StatusGroup::InputMethod).at(0);
     auto text = message + "," + instance.inputMethodLabel(&field) + "," + status->shortText(&field) + ",";
