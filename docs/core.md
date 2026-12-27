@@ -80,8 +80,8 @@ A command is either a keymap function or a text input. The state machine receive
 | Input mode | Consumed |
 | --- | --- |
 | Any, registering | Every key. Keys without a meaning are ignored |
-| Direct | Only keys bound to `Commit` or `HiraganaMode`, which switch to hiragana |
-| Full-width ASCII | Printable ASCII characters, Space, keys bound to `Commit` or `HiraganaMode`, and other keys bound to `DirectMode` |
+| Direct | Only keys bound to `Commit` or `HiraganaMode`, which switch to hiragana, and keys bound to `DirectMode` that type no text, which do nothing |
+| Full-width ASCII | Printable ASCII characters, Space, keys bound to `Commit` or `HiraganaMode`, and other keys bound to `DirectMode` or `FullwidthAsciiMode` |
 | Kana modes, composing | Every key. Keys without a meaning are ignored |
 | Kana modes, not composing | Character keys without Ctrl or Alt, and keys bound to a mode change or `Commit` |
 
@@ -132,7 +132,7 @@ Functions apply as follows.
 | `StartReading` | `Q` | In the normal state and ▼ |
 | `StickyShift` | None | Always, except in ▽ as described under "Sticky shift" |
 
-`HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
+`HiraganaMode` and `DirectMode` select a mode whatever the mode was, so that a key for each, such as `Henkan` and `Muhenkan`, can be pressed without knowing the mode. Pressed again, such a key does nothing and does not reach the application, unless it types text in the current mode, as `l` does. `HiraganaMode` does nothing in hiragana mode, even while composing. In full-width ASCII mode a key bound to `DirectMode` switches unless it is a character that the mode takes as text, as `l` is.
 
 Written as text, a function has its name in snake case, such as `toggle_kana`. A keymap can take every key away from a function at once, which is how a configuration replaces the default keys.
 

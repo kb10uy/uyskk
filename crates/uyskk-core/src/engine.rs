@@ -537,6 +537,11 @@ impl Engine {
                 (Some(Function::DirectMode), _) if self.mode == InputMode::FullwidthAscii => {
                     Dispatch::Run(Command::Function(Function::DirectMode))
                 }
+                // The mode is already selected, and the application must not get a repeated key.
+                (Some(Function::DirectMode), None) => Dispatch::Ignore,
+                (Some(Function::FullwidthAsciiMode), None) if self.mode == InputMode::FullwidthAscii => {
+                    Dispatch::Ignore
+                }
                 _ if registering => Dispatch::Ignore,
                 _ => Dispatch::PassThrough,
             };
