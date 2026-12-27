@@ -265,12 +265,7 @@ mod tests {
         for text in ["かんじ /漢字;old/幹事/感じ/", "かんじ /監事/漢字;new/", "かんじ /感じ/"] {
             stack.push(SkkDictionary::parse(text, |_, e| panic!("{e}")));
         }
-        let candidates = stack
-            .lookup(&LookupKey {
-                stem: "かんじ",
-                okuri: None,
-            })
-            .unwrap();
+        let candidates = stack.lookup(&LookupKey::okuri_nasi("かんじ")).unwrap();
         let texts: Vec<_> = candidates.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["感じ", "監事", "漢字", "幹事"]);
         assert_eq!(candidates[2].annotation.as_deref(), Some("new"));
@@ -282,13 +277,7 @@ mod tests {
         for text in ["おおk /多;many/", "おおk /大;big/多/[く/大/]/"] {
             stack.push(SkkDictionary::parse(text, |_, e| panic!("{e}")));
         }
-        let key = LookupKey {
-            stem: "おお",
-            okuri: Some(Okuri {
-                consonant: 'k',
-                kana: "く",
-            }),
-        };
+        let key = LookupKey::okuri_ari("おお", 'k', "く");
         let candidates = stack.lookup(&key).unwrap();
         let annotated: Vec<_> = candidates
             .iter()
@@ -305,12 +294,7 @@ mod tests {
             |line, _| warnings.push(line),
         );
         assert_eq!(warnings, [4, 6]);
-        let candidates = dictionary
-            .lookup(&LookupKey {
-                stem: "ゔ",
-                okuri: None,
-            })
-            .unwrap();
+        let candidates = dictionary.lookup(&LookupKey::okuri_nasi("ゔ")).unwrap();
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].annotation.as_deref(), Some("first"));
         assert_eq!(candidates[1].text, "う゛");
@@ -320,6 +304,7 @@ mod tests {
         LookupKey {
             stem,
             okuri: okuri.map(|(consonant, kana)| Okuri { consonant, kana }),
+            numbers: &[],
         }
     }
 
@@ -463,10 +448,7 @@ mod tests {
     fn prefers_matching_okurigana_without_hiding_other_candidates() {
         let dictionary = SkkDictionary::parse("おおk /大/多/[く/多/]/[き/大/]/", |_, e| panic!("{e}"));
         for (kana, expected) in [("く", ["多", "大"]), ("き", ["大", "多"]), ("け", ["大", "多"])] {
-            let key = LookupKey {
-                stem: "おお",
-                okuri: Some(Okuri { consonant: 'k', kana }),
-            };
+            let key = LookupKey::okuri_ari("おお", 'k', kana);
             assert_eq!(dictionary.lookup(&key).unwrap(), expected.map(Candidate::new));
         }
     }

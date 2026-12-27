@@ -53,6 +53,7 @@ impl LuaCode {
         let context = self.lua.create_table()?;
         context.raw_set("reading", key.stem)?;
         context.raw_set("okuri", key.okuri.map(|okuri| okuri.kana))?;
+        context.raw_set("numbers", key.numbers)?;
         let arguments: Variadic<&str> = arguments.iter().map(String::as_str).collect();
         let value = callee.call((context, arguments))?;
         let mut candidates = match value {
@@ -124,7 +125,7 @@ impl Code for LuaCode {
 mod tests {
     use std::{env, fs, path::PathBuf, process, sync::Arc};
 
-    use uyskk_core::{Dictionary, Okuri};
+    use uyskk_core::Dictionary;
     use uyskk_dictionary::{DictionaryStack, Numeric, PersonalDictionary, SkkDictionary};
 
     use super::*;
@@ -153,6 +154,7 @@ mod tests {
             end,
             memory = function() return string.rep("x", 32 << 20) end,
             number = function() return 1 end,
+            numbers = function(context) return #context.numbers .. ":" .. table.concat(context.numbers, "+") end,
         }
     "##;
 
@@ -170,7 +172,7 @@ mod tests {
     }
 
     fn key(stem: &str) -> LookupKey<'_> {
-        LookupKey { stem, okuri: None }
+        LookupKey::okuri_nasi(stem)
     }
 
     fn texts(candidates: Vec<Candidate>) -> Vec<String> {
@@ -185,14 +187,17 @@ mod tests {
             texts(code.call("context", &arguments, &key("きょう"))),
             ["きょう", "none", "x,y"]
         );
-        let okuri = LookupKey {
-            stem: "おお",
-            okuri: Some(Okuri {
-                consonant: 'k',
-                kana: "き",
-            }),
-        };
+        let okuri = LookupKey::okuri_ari("おお", 'k', "き");
         assert_eq!(texts(code.call("context", &[], &okuri)), ["おお", "き"]);
+    }
+
+    #[test]
+    fn functions_receive_the_numbers_of_a_reading_that_has_them() {
+        let mut dictionary = SkkDictionary::parse("#d# /(lua numbers)/\n", |_, e| panic!("{e}"));
+        dictionary.set_code(code("numbers"));
+        let dictionary = Numeric(dictionary);
+        assert_eq!(texts(dictionary.lookup(&key("2d06")).unwrap()), ["2:2+06"]);
+        assert_eq!(texts(dictionary.lookup(&key("#d#")).unwrap()), ["0:"]);
     }
 
     #[test]
@@ -286,6 +291,44 @@ mod tests {
         stack.learn(&key("きょう"), &candidates[0]).unwrap();
         assert_eq!(texts(personal.lookup(&key("きょう")).unwrap()), ["今日"]);
         assert!(personal.lookup(&key("#ねん")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_utility_dictionary_answers_every_reading_it_lists() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dictionaries");
+        let text = fs::read_to_string(directory.join("SKK-JISYO.luautil")).unwrap();
+        let mut dictionary = SkkDictionary::parse(&text, |_, e| panic!("{e}"));
+        let code = LuaCode::load(&directory.join("SKK-JISYO.luautil.lua"), |warning| panic!("{warning}"));
+        dictionary.set_code(code.unwrap());
+        let dictionary = Numeric(dictionary);
+        for line in text.lines().filter(|line| !line.starts_with(";;")) {
+            let reading = line.split(' ').next().unwrap().replace('#', "0");
+            assert!(!dictionary.lookup(&key(&reading)).unwrap().is_empty(), "{reading}");
+        }
+        assert_eq!(dictionary.lookup(&key("today")).unwrap().len(), 7);
+        let epoch = texts(dictionary.lookup(&key("ununix0")).unwrap());
+        assert_eq!(epoch[1], "1970-01-01T00:00:00Z");
+        let late = texts(dictionary.lookup(&key("ununix1798105565")).unwrap());
+        assert_eq!(late[1], "2026-12-24T09:46:05Z");
+        let last = texts(dictionary.lookup(&key("ununix32535215999")).unwrap());
+        assert_eq!(last[1], "3000-12-31T23:59:59Z");
+        for reading in [
+            "ununix32535216000",
+            "ununix99999999999999999",
+            "ununix99999999999999999999",
+        ] {
+            assert!(dictionary.lookup(&key(reading)).unwrap().is_empty(), "{reading}");
+        }
+        let uuid = texts(dictionary.lookup(&key("uuid")).unwrap()).remove(0);
+        let shape: String = uuid
+            .chars()
+            .map(|c| if c.is_ascii_hexdigit() { 'x' } else { c })
+            .collect();
+        assert_eq!(shape, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+        assert!(
+            uuid.as_bytes()[14] == b'4' && b"89ab".contains(&uuid.as_bytes()[19]),
+            "{uuid}"
+        );
     }
 
     #[test]

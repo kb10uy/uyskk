@@ -331,7 +331,13 @@ mod tests {
     }
 
     fn texts(stack: &DictionaryStack, stem: &str, okuri: Option<Okuri<'_>>) -> Vec<String> {
-        let candidates = stack.lookup(&LookupKey { stem, okuri }).unwrap();
+        let candidates = stack
+            .lookup(&LookupKey {
+                stem,
+                okuri,
+                numbers: &[],
+            })
+            .unwrap();
         candidates.into_iter().map(|Candidate { text, .. }| text).collect()
     }
 

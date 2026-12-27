@@ -55,6 +55,7 @@ impl Lookup {
                 consonant: okuri.consonant,
                 kana: &okuri.kana,
             }),
+            numbers: &[],
         }
     }
 }
@@ -902,13 +903,7 @@ mod tests {
 
     #[test]
     fn lookups_convert_to_and_from_keys() {
-        let key = LookupKey {
-            stem: "おく",
-            okuri: Some(Okuri {
-                consonant: 'r',
-                kana: "り",
-            }),
-        };
+        let key = LookupKey::okuri_ari("おく", 'r', "り");
         let lookup = Lookup::from(&key);
         assert_eq!(lookup.key(), key);
         assert_eq!(lookup.okuri.unwrap().kana, "り");
